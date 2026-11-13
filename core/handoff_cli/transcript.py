@@ -342,6 +342,23 @@ def measure_writer_model(path: Path, fmt: str = "claude") -> str | None:
     return models[-1] if models else None
 
 
+_CODEX_PEER_BLOCK = re.compile(
+    r"\s*<codex_delegation>\s*<source_thread_id>([^<]+)</source_thread_id>"
+    r"\s*<input>(.*)</input>\s*</codex_delegation>\s*", re.S)
+
+
+def _codex_peer_text(output) -> str:
+    """수신 봉투만 벗긴다. 가를 수 없는 출력도 대장에서 빠뜨리지 않는다."""
+    if isinstance(output, str):
+        block = _CODEX_PEER_BLOCK.fullmatch(output)
+        if block and block.group(1).strip() and block.group(2).strip():
+            return f"[{block.group(1).strip()}] {block.group(2).strip()}"
+        if output.strip():
+            return output
+    # 빈 값·비문자열도 보이는 행이 필요하다. 판독의 빈 본문 필터에 잃지 않는다.
+    return json.dumps(output, ensure_ascii=False)
+
+
 def _codex_rows(handle) -> list[dict]:
     """Codex 사람 발화는 `event_msg` 에 오고, **호스트 판에 따라 자리가 둘**이다.
 
@@ -366,12 +383,15 @@ def _codex_rows(handle) -> list[dict]:
     쓰기 시작하면 같은 발화가 대장에 두 번 뜬다 — 조용히 빠지는 쪽보다 보이는 쪽을 골랐다.
     부속 스레드로 들어오는 `agent_message` 는 별도의 비사람 입력이다. 수신자가 이
     스레드일 때만 `system` 으로 남겨 S5의 입력 판독에 포함한다.
+    `item_completed/FunctionCallOutput/send_message_to_thread` 수신은 `peer` 다(R9-H5).
+    response_item 거울·송신 McpToolCall·다른 도구 출력은 수신을 더하지 않는다.
     """
     rows: list[dict] = []
     malformed = 0
     originator = None
     source = None
     agent_path = None
+    peer_ids = set()
     for line in handle:
         if not line.strip():
             continue
@@ -424,7 +444,19 @@ def _codex_rows(handle) -> list[dict]:
         if payload.get("type") != "item_completed":
             continue
         item = payload.get("item")
-        if not isinstance(item, dict) or item.get("type") != "UserMessage":
+        if not isinstance(item, dict):
+            continue
+        if (item.get("type") == "FunctionCallOutput"
+                and item.get("name") == "send_message_to_thread"):
+            item_id = item.get("id")
+            if isinstance(item_id, str) and item_id:
+                if item_id in peer_ids:
+                    continue
+                peer_ids.add(item_id)
+            rows.append({"ts": record.get("timestamp"), "record": item_id,
+                         "text": _codex_peer_text(item.get("output")), "kind": "peer"})
+            continue
+        if item.get("type") != "UserMessage":
             continue
         text = _user_text(item.get("content"))
         # 이미지만 보낸 입력도 입력이다. 텍스트로만 행을 만들면 대장에서 빠지고, 그것이
@@ -438,6 +470,8 @@ def _codex_rows(handle) -> list[dict]:
                          "record": item.get("id"),
                          "client_id": item.get("client_id"), "textless": textless})
     for row in rows:
+        if row.get("kind") == "peer":
+            continue  # 보낸 스레드의 발화는 호스트·client_id와 무관하게 비사람이다.
         # The event channel identifies input, not its author. Keep caller briefs and
         # automation in the ledger, but without human authority.
         if isinstance(source, dict) and "subagent" in source:

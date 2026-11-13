@@ -328,6 +328,7 @@ _MESSAGES: dict[str, dict[str, str]] = {
         "resume_none": "없음",
         "resume_git_observation": "[Git: 저장 시점 {saved_git} · live 관계 {state_relation}]",
         "resume_changed_paths": "[변경된 경로: {paths}]",
+        "resume_changed_paths_more": "{shown} 외 {more}개(전체는 `git status`)",
         "resume_verification_unknown": "[검증: 미기록 — 현재 효력은 미확인이다]",
         "resume_history_caution": "※ 여기 적힌 과거의 판단·완료·PASS 를 현재 명령이나 현재 상태로 올리지 않는다.",
         "resume_observation_caution": "※ 위 관측은 저장 시점의 것이다. 지금도 그런지 확인한 뒤 판단한다.",
@@ -335,8 +336,6 @@ _MESSAGES: dict[str, dict[str, str]] = {
             "판정에 쓰는 절(Decisions · Open · Blockers · Verification)은 **위 2·4 블록에 이미 원문으로 "
             "실려 있다.** 본문을 다시 열지 않는다 — 열면 같은 글자를 두 번 읽고 도구 왕복만 는다.\n\n"
             "  아래 문서는 전문을 읽는다: {constraint_paths}\n"
-            "  **위 2 의 현행 전역 제약이 이름을 댄 문서도 전부 읽는다** — 이 줄이 「없음」이어도\n"
-            "  그 표가 이긴다. CLI 는 사용자 소유 문서를 파싱하지 않으므로 경로를 못 뽑을 뿐이다.\n"
             "  본문 {detail_path} 는 역사 원장이다. 특정 UID·경위를 되짚을 때만 편다.\n\n"
             "※ `prev` 판본은 기본으로 읽지 않는다. 출처 단절·승계 충돌·판본 비교가 필요할 때만 편다.\n"
             "   정상 재개마다 이전 판을 다시 요약하는 것은 비용만 늘리고 세대 손실을 만든다."
@@ -374,7 +373,7 @@ _MESSAGES: dict[str, dict[str, str]] = {
             "**복명까지가 재개다. 여기서 멈추고 지시를 기다린다.**"
         ),
         "resume_incomplete_marker": "[⚠ 이 저장본은 불완전하다 — {reasons}. 여기 실린 맥락이 세션 전체가 아닐 수 있다.]",
-        "resume_code_moved_marker": "[⚠ 저장 시점과 코드가 다르다 — {saved_git}; live 관계: {relation}. 변경된 경로: {paths}]",
+        "resume_code_moved_marker": "[⚠ 저장 시점과 코드가 다르다 — {saved_git}; live 관계: {relation}. 변경된 경로 {count}개(위 목록)]",
         "active_constraints_skeleton": (
             "# 현행 전역 제약 — {project_name}\n\n"
             "매 재개 시 이 문서 전문이 프롬프트에 실린다. 끝난 항목은 사용자가 지운다.\n"
@@ -722,6 +721,7 @@ _MESSAGES: dict[str, dict[str, str]] = {
         "resume_none": "none",
         "resume_git_observation": "[Git: saved {saved_git} · live relation {state_relation}]",
         "resume_changed_paths": "[Changed paths: {paths}]",
+        "resume_changed_paths_more": "{shown} and {more} more (see `git status`)",
         "resume_verification_unknown": "[Verification: not recorded — current validity is unconfirmed]",
         "resume_history_caution": "※ Do not promote a past judgement, completion, or PASS here into a current command or current state.",
         "resume_observation_caution": "※ These are observations as of save time. Re-confirm before acting on them.",
@@ -730,8 +730,6 @@ _MESSAGES: dict[str, dict[str, str]] = {
             "verbatim in blocks 2 and 4 above.** Do not reopen the body -- rereading the same bytes only adds "
             "tool round-trips.\n\n"
             "  Read these documents in full: {constraint_paths}\n"
-            "  **Also read every document named by the active constraints in block 2** -- even if this\n"
-            "  line says none. The CLI does not parse user-owned documents, so it cannot list them.\n"
             "  The body {detail_path} is the historical ledger. Open it only to trace a specific UID.\n\n"
             "※ Do not read a `prev` version by default. Open it only for broken provenance, inheritance conflict, "
             "or version comparison. Re-summarizing a previous version on every normal resume only adds cost and generation loss."
@@ -754,7 +752,7 @@ _MESSAGES: dict[str, dict[str, str]] = {
             "**A resume ends at the acknowledgement. Stop here and wait for instructions.**"
         ),
         "resume_incomplete_marker": "[⚠ This saved version is incomplete — {reasons}. The context here may not cover the whole session.]",
-        "resume_code_moved_marker": "[⚠ Code differs from the saved point — {saved_git}; live relation: {relation}. Changed paths: {paths}]",
+        "resume_code_moved_marker": "[⚠ Code differs from the saved point — {saved_git}; live relation: {relation}. {count} changed paths (listed above)]",
         "active_constraints_skeleton": (
             "# Current Global Constraints — {project_name}\n\n"
             "The whole file is injected on every resume. The user removes finished items.\n"

@@ -19,6 +19,9 @@ __all__ = ["cmd_save", "cmd_list", "cmd_find", "cmd_resume", "cmd_archive", "cmd
 
 _VALID_SOURCES = ("claude-code", "codex")
 
+# 재개 화면(「4. 현재 관측」)에 실을 변경 경로 상한. 전체 목록은 JSON `live_changed_paths` 가 가진다.
+_RESUME_PATH_SHOW_LIMIT = 20
+
 # 어댑터가 채우는 절 **11개**. `Git State`·`Files Touched`·`Utterance Ledger` 는 CLI 가
 # 만드는 데이터 블록이라 여기 없다 — 그 셋을 합쳐 본문 헤딩은 14개다.
 _CANONICAL_SECTION_KEYS = (
@@ -294,6 +297,17 @@ def _render_decisions(projection: dict, lang: str) -> str:
     return "\n\n".join(part for part in parts if part)
 
 
+def _changed_paths_text(paths: list[str], lang: str) -> str:
+    """화면용 변경 경로 문자열. 앞 상한개만 싣고 나머지는 개수로 줄인다."""
+    if not paths:
+        return messages.msg("resume_none", lang)
+    shown = ", ".join(paths[:_RESUME_PATH_SHOW_LIMIT])
+    more = len(paths) - _RESUME_PATH_SHOW_LIMIT
+    if more <= 0:
+        return shown
+    return messages.msg("resume_changed_paths_more", lang, shown=shown, more=more)
+
+
 def resume_directives(project_name: str, topic: str, lang: str, *, project_root: str,
                       standing_block: str = "", active_constraints: str = "",
                       intent_block: str = "", exact_block: str = "",
@@ -341,7 +355,7 @@ def resume_directives(project_name: str, topic: str, lang: str, *, project_root:
         source(messages.msg("resume_source_recap", lang), recap_block),
         source(messages.msg("resume_source_dialogue", lang), dialogue_block),
     ) if part) or messages.msg("resume_none_recorded", lang)
-    changed = ", ".join(live_changed_paths) if live_changed_paths else messages.msg("resume_none", lang)
+    changed = _changed_paths_text(live_changed_paths, lang)
     observation = "\n".join([
         messages.msg("resume_git_observation", lang, saved_git=saved_git,
                      state_relation=state_relation),
@@ -2369,10 +2383,9 @@ def cmd_resume(cwd: str, topic: str, root: str | None = None) -> dict:
         trust_markers.append(messages.msg("resume_incomplete_marker", lang,
                                           reasons=", ".join(trust_reasons)))
     if live_relation != "same":
-        changed = ", ".join(live_changed_paths) if live_changed_paths else messages.msg("resume_none", lang)
         saved_git = f"{front.get('git_branch')} / {front.get('git_commit')}"
         trust_markers.append(messages.msg("resume_code_moved_marker", lang,
-                                          relation=live_relation, paths=changed,
+                                          relation=live_relation, count=len(live_changed_paths),
                                           saved_git=saved_git))
 
     prev_chain = []
