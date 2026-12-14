@@ -173,6 +173,52 @@ _MESSAGES: dict[str, dict[str, str]] = {
             "**언제**(꺼내 쓸 상황) · **무엇**(하라/하지 마라) · **왜** · "
             "**증거**(실측/추론/1회 관측) · **대신**(막았으면 대안). 개수 상한은 없다."
         ),
+        "principle_note": (
+            "> 사용자가 **앞으로 계속 지킬 규칙**으로 말한 발화다. 아직 원칙이 아니다 — 이어받은 세션이 "
+            "사용자에게 확인받은 것만 원칙 문서에 들어간다. 답이 올 때까지 CLI 가 다음 저장본에 이어 싣는다."
+        ),
+        "principle_none": "- 이 세션에서 뽑은 원칙 후보 없음.",
+        "principle_unjudged": "(원칙 후보를 판단하지 않은 저장이다 — `principle_candidates` 가 오지 않았다. 후보가 없다는 뜻이 아니다.)",
+        "principle_unread": "(원칙 후보를 이어 싣지 못한 저장본이 있다 — {path}: {reason}. 그 파일을 다시 읽을 수 있으면 다음 저장이 후보를 되살린다.)",
+        "principle_head": "- **{id}** — 출처: {uids} · user · {date} 저장",
+        "principle_before": "앞 조수 말: ",
+        "principle_before_cut": "앞 조수 말(원래 {total}자 중 뒤 {limit}자): …",
+        "principle_before_none": "앞 조수 말: 없음",
+        "principle_context": "문맥(비권위): ",
+        "principle_text": "원칙 문장(비권위): ",
+        "principle_closed_line": "- 닫힘 {id} — 출처: {uids} · user · 결과: {result}",
+        "warn_principles_unjudged": (
+            "원칙 후보를 판단하지 않은 저장이다 — 페이로드에 `principle_candidates` 가 없다. "
+            "`utterances` 출력의 `principle_guide` 를 보고 후보를 배열로 넘긴다(없으면 `[]`)."
+        ),
+        "principle_guide": (
+            "원칙 후보: 이 대장의 사용자 발화 가운데 **앞으로 계속 지킬 규칙**으로 말한 것을 네가 판단해 저장 "
+            "페이로드 최상위 `principle_candidates` 배열로 넘긴다. 말투가 아니라 뜻으로 고른다 — 꾸중·되묻기·"
+            "짧은 승인도 계속 지킬 규칙을 정했으면 후보다. 이번 일에만 걸리는 지시와, 사용량·그 주 할 일에 따라 "
+            "바뀌는 것(벤더 배정·가동 범위·절약·한시 예외)은 후보가 아니다. 항목 모양: "
+            '{"source": ["U0012"], "interpretation": "원칙으로 넣을 문장 하나", "context": "무엇을 두고 한 말인가"}. '
+            "원문과 바로 앞 조수 말은 CLI 가 넣으니 옮겨 적지 않는다. 후보가 없으면 `[]` 를 넘긴다 — 키를 빼면 "
+            "판단하지 않은 저장으로 남는다. `open_principle_candidates` 는 사용자 답을 기다리는 후보이고 CLI 가 "
+            "이어 실으니 다시 넘기지 않는다. 사용자가 답한 후보만 `principle_closed` 에 "
+            '{"id": "P1", "source": ["U0034"], "result": "승인 — 어디에 넣었는지, 또는 기각"} 으로 닫는다. '
+            "발화 대장의 처분은 지금처럼 따로 한다(후보이기만 한 발화는 `없음` 과 이유). 이 도구는 원칙 문서를 쓰지 않는다."
+        ),
+        "resume_principle_intro": (
+            "[원칙 후보 {count}건 — 앞 세션들이 사용자 발화에서 뽑았고, 사용자 확인을 기다린다]\n"
+            "아직 원칙이 아니다. 규칙이나 지시로 쓰지 않는다. 원문(`>` 줄)이 사용자의 말이고, 문맥과 원칙 문장은 "
+            "저장한 모델의 해석이다."
+        ),
+        "resume_ledger_candidates": (
+            "[madi 대장 원칙 후보{count} — {path}] 아직 원칙이 아니다. 재개할 때는 이 파일을 열지 않는다 — 전문은 "
+            "사용자와 원칙을 확인할 때 연다. 복명에는 대괄호 안만 적고, 이 후보를 항목마다 묻지 않는다."
+        ),
+        "resume_ledger_candidates_count": " {count}건",
+        "resume_ledger_candidates_unreadable": "[madi 대장 원칙 후보 {path} 를 읽지 못했다: {reason}]",
+        "resume_ack_principles": (
+            "**원칙 후보 확인 요청** — 위 칸을 채운 뒤, 위 5 의 원칙 후보마다 번호 · 사용자 원문 · 원칙으로 넣을 문장을 "
+            "적고 원칙으로 넣을지 사용자에게 묻는다. 이미 있는 원칙과 겹치거나 부딪히면 그것도 적는다. 사용자가 "
+            "승인한 것만 원칙 문서에 넣고, 답을 받기 전에는 원칙 문서를 고치지 않는다."
+        ),
         "ledger_empty": "(발화 대장 없음 — 세션 식별자가 없어 전수 처분을 검증하지 못했다.)",
         # 세션 값은 있었는데 전사를 못 찾았거나 전부 못 읽었다 — **0건인 대장과 다른 상태다.**
         # 재개가 이 문구로 대장 없음을 가른다(R9-H2: 호스트 값이 `writer_session` 을 채우므로
@@ -223,12 +269,16 @@ _MESSAGES: dict[str, dict[str, str]] = {
         ),
         "standing_default": "이 세션에서 새로 걸린 상시 규율 없음.",
         "dialogue_note": (
-            "> 최근 대화 원문(도구 결과 제외) — CLI 가 트랜스크립트에서 그대로 삽입. "
-            "요약이 아니라 육성이다. 방향과 어조는 여기서 읽는다."
+            "> 최근 대화 원문(도구 결과 제외) — CLI 가 트랜스크립트에서 삽입. 저장본에는 원문 "
+            "전체가 있고, 재개 지시에는 사용자 발화를 그대로, 조수 응답·다른 세션 메시지는 한 건 "
+            "상한까지 싣고 잘린 건 그 끝에 밝힌다. 요약이 아니라 육성이다. 방향과 어조는 여기서 읽는다."
         ),
         "dialogue_empty": "(대화 꼬리 없음 — 세션 식별자가 없거나 전사를 찾지 못해 추출하지 못했다.)",
         "dialogue_user_label": "사용자",
         "dialogue_assistant_label": "조수",
+        "dialogue_peer_label": "다른 세션 — {sender}",
+        "dialogue_peer_unknown_label": "다른 세션",
+        "dialogue_truncated": "(잘림 — 원래 {total}자 중 앞 {limit}자만 실었다)",
         "decision_interp_prefix": "해석(비권위): ",
         "ledger_density": (
             "> 밀도(CLI 계수): 발화 {total}건 → 담김 {placed}건 · 없음 {none_count}건({none_pct}%)"
@@ -288,13 +338,22 @@ _MESSAGES: dict[str, dict[str, str]] = {
                                     "따라야 하는지는 `handoff_cli decisions` 로 확인한 뒤 정한다."),
         "resume_decisions_incomplete": ("⚠ 결정 투영이 **불완전하다** — 저장본 일부를 못 읽었거나 대장 스냅샷 파생이 실패했다. "
                                         "여기 없는 결정이 있을 수 있고, 확인되지 않은 항목을 현재 지시로 올리지 않는다."),
-        "resume_relation_unknown": "관계 미상",
         "resume_decision_gaps_unproven": ("결정 {total}건 · D{first}~D{last} · 빈 번호 {gaps} — "
                                           "**유실인지 건너뜀인지 알 수 없다.** 동결된 대장 형식에는 "
                                           "공백 원인을 증명하는 자료가 없다."),
         "resume_decisions_alive": ("살아 있는 결정 {count}건 — 그대로 따른다. "
                                   "인용 원문이 필요하면 그때만 본문 `## Decisions` 를 편다."),
-        "resume_decisions_dead": "죽은 결정 {count}건 — 다시 제안하지 않는다.",
+        "resume_decisions_dead": ("죽은 결정 {count}건 — 목록은 싣지 않는다. 다시 제안하지 않는다. "
+                                 "어떤 안이 죽었는지는 `handoff_cli negative` 로 본다."),
+        "resume_decision_kills_compacted": "(앞 결정 {count}건 대체 — 목록 생략)",
+        "resume_decisions_alive_counted": ("살아 있는 결정 {count}건 — 효력은 그대로다. 목록은 싣지 않는다. "
+                                          "판단 기준은 아래 5 의 필독 원칙 문서다. 결정 하나를 되짚을 일이 "
+                                          "생기면 `handoff_cli decisions --id <ID>` 로 본다."),
+        "resume_decisions_unknown_counted": ("생사 판정 불가 {count}건 — 살아 있는 것으로 취급하지 않는다. "
+                                            "목록은 싣지 않는다. 하나를 따라야 하는지는 "
+                                            "`handoff_cli decisions --id <ID>` 로 확인한 뒤 정한다."),
+        "resume_standing_pointers_omitted": ("(출처 뒤에 `→` 로 다른 문서를 가리키는 한 줄 규율 {count}건 — "
+                                            "싣지 않는다. 저장본 `## Standing Directives` 에 그대로 있다.)"),
         "resume_source_open": "미완료(Open)",
         "resume_source_blockers": "차단(Blockers)",
         "resume_block_scope": "━━━ 1. 범위 ━━━",
@@ -318,7 +377,7 @@ _MESSAGES: dict[str, dict[str, str]] = {
         "resume_standing_scope": ("※ 위 규율과 결정은 일할 때 지킬 규칙이다. "
                                  "네가 무언가를 고쳤을 때 발동하지, 재개했다는 이유로 발동하지 않는다."),
         "resume_source_standing": "상시 규율 원문 — 사용자가 건 것, 영구",
-        "resume_source_constraints": "현행 전역 제약 전문 — 지정된 기존 핸드오프 산출물",
+        "resume_source_constraints": "현행 전역 제약과 이 토픽 제약 — ACTIVE-CONSTRAINTS.md 중 이 재개에 해당하는 것",
         "resume_source_scope": "이번 범위 — 포함/제외와 권한 근거. 「미확정」이면 확정 범위로 쓰지 않는다",
         "resume_source_exact": "다음에 할 행동 하나 — Exact 전문 + 근거 발화 원문",
         "resume_source_recap": "직전 세션 요약 — Session Recap 전문",
@@ -329,6 +388,9 @@ _MESSAGES: dict[str, dict[str, str]] = {
         "resume_git_observation": "[Git: 저장 시점 {saved_git} · live 관계 {state_relation}]",
         "resume_changed_paths": "[변경된 경로: {paths}]",
         "resume_changed_paths_more": "{shown} 외 {more}개(전체는 `git status`)",
+        "resume_changed_paths_unknown": "확인할 수 없다 — Git 저장소가 아니거나 `git status` 를 읽지 못했다",
+        "resume_quote_shared_standing": "  (원문 {uid}: 위 `{holder}` 항목의 인용과 같은 발화라 거기 한 번만 싣는다)",
+        "resume_quote_shared_exact": "  (원문 {uid}: 아래 「다음에 할 행동 하나」의 근거 원문과 같은 발화라 거기 한 번만 싣는다)",
         "resume_verification_unknown": "[검증: 미기록 — 현재 효력은 미확인이다]",
         "resume_history_caution": "※ 여기 적힌 과거의 판단·완료·PASS 를 현재 명령이나 현재 상태로 올리지 않는다.",
         "resume_observation_caution": "※ 위 관측은 저장 시점의 것이다. 지금도 그런지 확인한 뒤 판단한다.",
@@ -339,6 +401,44 @@ _MESSAGES: dict[str, dict[str, str]] = {
             "  본문 {detail_path} 는 역사 원장이다. 특정 UID·경위를 되짚을 때만 편다.\n\n"
             "※ `prev` 판본은 기본으로 읽지 않는다. 출처 단절·승계 충돌·판본 비교가 필요할 때만 편다.\n"
             "   정상 재개마다 이전 판을 다시 요약하는 것은 비용만 늘리고 세대 손실을 만든다."
+        ),
+        "resume_read_instruction_counted": (
+            "판정에 쓰는 절(Open · Blockers · Verification)은 **위 2·4 블록에 이미 원문으로 실려 있다.** "
+            "결정은 건수만 실렸다 — 판단 기준은 아래 필독 원칙 문서다. 본문을 다시 열지 않는다 — 열면 같은 "
+            "글자를 두 번 읽고 도구 왕복만 는다. 결정 하나를 되짚을 때만 `handoff_cli decisions --id <ID>` 를 쓴다.\n\n"
+            "  아래 문서는 전문을 읽는다: {constraint_paths}\n"
+            "  본문 {detail_path} 는 역사 원장이다. 특정 UID·경위를 되짚을 때만 편다.\n\n"
+            "※ `prev` 판본은 기본으로 읽지 않는다. 출처 단절·승계 충돌·판본 비교가 필요할 때만 편다.\n"
+            "   정상 재개마다 이전 판을 다시 요약하는 것은 비용만 늘리고 세대 손실을 만든다."
+        ),
+        "resume_must_read_intro": (
+            "[필독 — 이 프로젝트 마스터 대장이 정한 것. 재개 때마다 원본에서 읽어 아래에 실었다]\n"
+            "아래 필독 구간과 필독 전문은 처음부터 끝까지 다 읽는다. 다시 열지 않는다 — 이미 여기 있다.\n"
+            "복명 ⑪ 에 그 내용을 네 말로 답한다."
+        ),
+        "resume_source_must_read_region": "필독 구간 — {path} 에서 읽은 원문",
+        "resume_source_must_read_doc": "필독 전문 — {path}",
+        "resume_must_read_unreadable": "[필독을 읽지 못했다 — {path}: {reason}]",
+        "resume_must_read_missing": "파일 없음",
+        "resume_must_read_no_marker": "필독 구간 표지(`<!-- handoff:must-read -->` … `<!-- /handoff:must-read -->`)가 없다",
+        "resume_source_first_steps": ("복명한 그 턴에 실행한다 — {path} 원본(재개 때마다 읽는다). "
+                                      "이 재개에서 실행하는 것은 이 블록뿐이다"),
+        "resume_first_steps_unreadable": "[복명한 그 턴에 실행할 {path} 를 읽지 못했다: {reason}]",
+        "resume_first_steps_empty": "빈 파일",
+        "resume_chair_notice_first_steps": ("단 위 「복명한 그 턴에 실행한다」 블록이 이 알림과 다르게 정하면"
+                                            "(예: 옛 통솔을 깨우지 않는다) 그 블록을 따른다."),
+        "resume_block_ack_first_steps": "━━━ 6. 복명 — 아래를 채운 뒤, 같은 턴에 위 「복명한 그 턴에 실행한다」 블록을 실행한다 ━━━",
+        "resume_ack_stop": "**복명까지가 재개다. 여기서 멈추고 지시를 기다린다.**",
+        "resume_ack_stop_first_steps": (
+            "**복명을 채운 뒤 같은 턴에 위 5 의 「복명한 그 턴에 실행한다」 블록을 실행한다 — "
+            "「다음 턴에 하겠다」로 턴을 닫지 않는다.** 그 블록에 읽지 못했다는 줄만 있으면 실행하지 말고 "
+            "그 사실을 복명 끝에 적는다. 다른 블록의 행동(⑧ 다음에 할 행동 등)은 지금처럼 적기만 한다.\n"
+            "**그 블록까지 실행한 데가 재개의 끝이다. 거기서 멈추고 지시를 기다린다.**"
+        ),
+        "resume_ack_decisions_counted": (
+            "④ 살아 있는 결정과 죽은 결정이 각각 몇 건인지 수만 적는다 — 목록은 재개 출력에\n"
+            "   없다. 무엇을 따를지는 ⑪ 의 필독 원칙 문서에서 답한다. 죽은 것을 다시\n"
+            "   제안하지 않는다.                                                [권한]\n"
         ),
         "resume_ack_slots": (
             "① 무엇을 이루려는 작업인가: 의도와 목적을 네 말로 한두 줄.\n"
@@ -351,35 +451,68 @@ _MESSAGES: dict[str, dict[str, str]] = {
             "   **다시 고르지 마라** — 목록에서도, 토픽 이름에서도, 본문에서도 아니다.\n"
             "   그 값은 저장한 세션이 사용자와 확정한 것이고, 고르는 일은 저장하는 쪽의\n"
             "   몫이다. 여기서 새로 판단하면 매 재개마다 값이 흔들린다.          [권한]\n"
-            "③ 이전 세션에서 무슨 일이 있었나: 시작이 무엇이었고 방향이 몇 번 바뀌었나.\n"
-            "   각 전환의 계기가 된 사용자 발화 UID 를 댄다.                       [역사]\n"
-            "④ 살아 있는 결정이 총 몇 건인가. 죽은 것의 ID 를 전부 댄다.\n"
-            "   죽은 것을 다시 제안하지 않는다.                                  [권한]\n"
-            "⑤ 이번 범위: 포함과 제외, 각각의 권한 근거. 「미확정」이면 그렇게 적는다. [권한]\n"
-            "⑥ 진행 상태: Open 이 몇 건이고 ACTIVE/WAITING/DEFERRED 로 어떻게 갈리나.\n"
-            "   Blocker 가 있으면 해제 증거가 무엇인지 한 줄.                      [관측]\n"
-            "⑦ 검증 상태: 저장본 `## Verification` 을 그대로 옮긴다. 코드가 움직였으면\n"
-            "   재확인이 필요한 항목의 이름만 댄다. 지금 다시 재지 않는다.         [관측]\n"
-            "⑧ 다음에 할 행동: 위 2 의 Exact 를 한 줄로 옮긴다. 적기만 하고 실행하지\n"
-            "   않는다 — 저장 시점의 계획이라 이미 끝났을 수도 있다.              [권한]\n"
-            "⑨ 규율·제약: 상시 규율과 현행 전역 제약을 각 항목 한 줄로 옮긴다.\n"
-            "   출처 문서가 있으면 그 핵심도 한 줄. 없으면 「해당 없음」.\n"
-            "   어떻게 적용할지는 지금 적지 않는다 — 일할 때 따른다.              [권한]\n"
+            "③ 이전 세션에서 무슨 일이 있었나: 시작이 무엇이었고 방향이 몇 번 바뀌었나를 네 말로.\n"
+            "   각 전환마다 계기가 된 사용자 발화가 무슨 말이었는지 그 뜻을 네 말로 적는다.\n"
+            "   UID 를 함께 적으려면 그 뜻 옆에 붙인다 — UID 만 적지 않는다.        [역사]\n"
+            "④ 살아 있는 결정이 총 몇 건이고 무엇을 정했는지 네 말로 적는다 — ID 를\n"
+            "   적으려면 그 뜻 옆에 붙인다. 죽은 결정은 수만 적는다(목록은 재개 출력에\n"
+            "   없다). 죽은 것을 다시 제안하지 않는다.                          [권한]\n"
+            "⑤ 이번 범위: 포함과 제외, 각각의 권한 근거를 네 말로 적는다. 근거가 결정 ID·UID 면\n"
+            "   그것이 무엇을 정했는지 함께 적는다. 「미확정」이면 그렇게 적는다.  [권한]\n"
+            "⑥ 진행 상태: Open 이 몇 건이고 ACTIVE/WAITING/DEFERRED 로 어떻게 갈리나를 네 말로.\n"
+            "   Blocker 가 있으면 무엇이 풀려야 하고 그 증거가 무엇인지 네 말로 한 줄. [관측]\n"
+            "⑦ 검증 상태: 저장 시점에 무엇을 검증했고 결과가 무엇이었는지 as-of 와 함께 네 말로\n"
+            "   적는다. 코드가 움직였으면 재확인이 필요한 항목이 무엇인지 적는다.\n"
+            "   지금 다시 재지 않는다.                                            [관측]\n"
+            "⑧ 다음에 할 행동: 위 2 의 「다음에 할 행동 하나」가 무엇을 하라는 것인지 네 말로\n"
+            "   한 줄. 적기만 하고 실행하지 않는다 — 저장 시점의 계획이라 이미 끝났을 수도\n"
+            "   있다.                                                             [권한]\n"
+            "⑨ 규율·제약: 위 2 의 상시 규율과 현행 제약이 각각 무엇을 하라거나 하지 말라는\n"
+            "   것인지 네 말로 한 줄씩. 출처 문서가 있으면 그 핵심도 네 말로 한 줄. 없으면\n"
+            "   「해당 없음」. ID 를 적으려면 그 뜻 옆에 붙인다. 어떻게 적용할지는 지금 적지\n"
+            "   않는다 — 일할 때 따른다.                                          [권한]\n"
             "⑩ 통솔 알림 결과: 「알림: <통솔 제목·식별값>」·「통솔 없음」·「세션 목록 없음」 중 하나.\n"
-            "   후보가 여럿이었으면 나머지 후보의 제목·식별값도 함께 적는다.      [관측]\n\n"
+            "   후보가 여럿이었으면 나머지 후보의 제목·식별값도 함께 적는다.      [관측]\n"
+            "⑪ 필독: 위 5 에 실린 필독 문서마다 그 문서가 무엇을 하라거나 하지 말라고 하는지 네 말로\n"
+            "   두세 줄. 그리고 지금 이 작업에 가장 걸리는 원칙 하나를 네 말로 적고, 그 원칙이 있는\n"
+            "   절 제목을 붙인다. 「읽었다」만 적지 않는다. 위 5 에 필독이 실리지 않았으면 「해당 없음」. [필독]\n\n"
+            "값을 그대로 적는 ② 와 ⑩ 말고는 위 글을 베껴 적지 않는다 — 네가 이해한 것을 네 말로 적는다.\n"
             "못 채운 칸이 있으면 「모름」이라고 적는다. 지어내지 않는다.\n"
-            "열 칸은 위에 실린 글과 통솔 알림 결과로 답한다. 확인하려고 테스트를 돌리거나 코드를 뒤지지 않는다.\n"
+            "열한 칸은 위에 실린 글과 통솔 알림 결과로 답한다. 확인하려고 테스트를 돌리거나 코드를 뒤지지 않는다.\n"
             "작업 로그·보고는 사용자의 언어로 쓴다.\n\n"
             "**복명까지가 재개다. 여기서 멈추고 지시를 기다린다.**"
         ),
         "resume_incomplete_marker": "[⚠ 이 저장본은 불완전하다 — {reasons}. 여기 실린 맥락이 세션 전체가 아닐 수 있다.]",
-        "resume_code_moved_marker": "[⚠ 저장 시점과 코드가 다르다 — {saved_git}; live 관계: {relation}. 변경된 경로 {count}개(위 목록)]",
+        "resume_code_moved_marker": "[⚠ 저장 시점과 코드가 다르다 — {saved_git}; live 관계: {relation}. {paths_note}]",
+        "resume_marker_paths_listed": "변경된 경로 {count}개(위 목록)",
+        "resume_marker_paths_zero": "변경된 경로 0개",
+        "resume_marker_paths_unknown": "변경된 경로는 확인할 수 없다",
         "active_constraints_skeleton": (
             "# 현행 전역 제약 — {project_name}\n\n"
-            "매 재개 시 이 문서 전문이 프롬프트에 실린다. 끝난 항목은 사용자가 지운다.\n"
+            "매 재개 시 이 문서가 프롬프트에 실린다 — 토픽 범위 항목은 그 토픽의 재개에만 실린다. "
+            "끝난 항목은 사용자가 지운다.\n"
         ),
+        "scratchpad_note_line": ("<!-- handoff:scratchpad-note 이 파일은 통솔 낙서장이다. 켠 토픽을 저장할 때 "
+                                 "보관 파일로 옮겨지고 선언 줄만 남는다. 재개 출력에 싣지 않는다 -->"),
+        "scratchpad_notice": ("저장하지 않았다 — 이 프로젝트의 ACTIVE-CONSTRAINTS.md 는 통솔 낙서장이고, 이 저장이 "
+                              "그것을 보관하고 비운다. 남길 것은 다음 할 일·미결·대장·원칙 후보로 옮겼는가. "
+                              "옮기지 않은 줄은 보관 파일 `{path}` 에만 남는다. 옮겼으면 `scratchpad_ack: true` 로 다시 저장한다."),
+        "warn_scratchpad_archive_exists": "저장하지 않았다 — 낙서장 보관 파일 `{path}` 가 이미 있다. 덮지 않는다. 잠시 뒤 다시 저장한다.",
+        "warn_scratchpad_archive_failed": "낙서장을 보관하지 못해 비우지 않았다(원본 그대로, 저장본은 남았다): {reason}",
+        "warn_scratchpad_reset_failed": "낙서장은 보관했지만 새 파일을 쓰지 못했다(원본 그대로): {reason}",
+        "warn_scratchpad_no_entries": ("이 프로젝트는 ACTIVE-CONSTRAINTS.md 가 낙서장이라 등재하지 않는다. "
+                                       "남길 규칙은 원칙 후보나 대장으로 옮긴다."),
         "warn_active_constraints_append_failed": (
             "ACTIVE-CONSTRAINTS.md에 지정된 기존 핸드오프 산출물을 추가하지 못해 CLI가 파일을 수정하지 않았다."
+        ),
+        "warn_session_rules_failed": (
+            "「모든 세션」 규칙의 생성본(CLAUDE.md·AGENTS.md)을 정본에 맞추지 못했다 — 핸드오프는 저장됐다. "
+            "생성본이 정본과 다르면 그 규칙은 재개 지시에 실린다."
+        ),
+        "session_rules_header": (
+            "> **생성본이다 — 여기를 고치지 않는다.** 정본은 `.handoff/ACTIVE-CONSTRAINTS.md` §0 의 "
+            "`[모든 세션]` 규칙이고, CLI(`handoff_cli`)가 저장할 때 그 규칙에서 이 절을 다시 만든다. "
+            "규칙을 바꾸려면 정본을 고친다."
         ),
         # 저장 report 에 실리는 유일한 지시. 짧게 유지하고, 긴 재개 지시는 resume 이 낸다.
         # 뒷문장(위임)이 필수 부품 — 도구 출력을 사용자 지시로 격상시킨다.
@@ -557,6 +690,57 @@ _MESSAGES: dict[str, dict[str, str]] = {
             "(measured / inferred / single observation) · **instead** (the alternative). "
             "There is no cap on count."
         ),
+        "principle_note": (
+            "> Utterances the user meant as **a rule to keep from now on**. Not principles yet -- only what the "
+            "inheriting session confirms with the user goes into the principles document. The CLI carries each one "
+            "into later saves until the user answers."
+        ),
+        "principle_none": "- No principle candidates from this session.",
+        "principle_unjudged": "(This save did not judge principle candidates -- `principle_candidates` was not given. It does not mean there were none.)",
+        "principle_unread": "(A save's principle candidates could not be carried over — {path}: {reason}. Once that file can be read again, the next save recovers them.)",
+        "principle_head": "- **{id}** — source: {uids} · user · saved {date}",
+        "principle_before": "Preceding assistant message: ",
+        "principle_before_cut": "Preceding assistant message (last {limit} of {total} characters): …",
+        "principle_before_none": "Preceding assistant message: none",
+        "principle_context": "Context (non-authoritative): ",
+        "principle_text": "Principle wording (non-authoritative): ",
+        "principle_closed_line": "- Closed {id} — source: {uids} · user · result: {result}",
+        "warn_principles_unjudged": (
+            "This save did not judge principle candidates -- the payload has no `principle_candidates`. "
+            "Follow `principle_guide` in the `utterances` output and pass them as an array (`[]` when there are none)."
+        ),
+        "principle_guide": (
+            "Principle candidates: among the user utterances in this ledger, judge which ones the user meant as "
+            "**a rule to keep from now on**, and pass them in the top-level `principle_candidates` array of the save "
+            "payload. Judge by meaning, not phrasing -- a scolding, a counter-question or a short approval counts when "
+            "it sets a lasting rule. An instruction for this task only, or anything that changes with usage or this "
+            "week's work (vendor assignment, what is running, saving mode, temporary exceptions), does not. Item shape: "
+            '{"source": ["U0012"], "interpretation": "one sentence to add as a principle", "context": "what it was said about"}. '
+            "The CLI inserts the original words and the preceding assistant message, so do not copy them. Pass `[]` when "
+            "there are none -- leaving the key out records a save that did not judge. `open_principle_candidates` are "
+            "waiting for the user's answer and the CLI carries them over, so do not pass them again. Close only the ones "
+            "the user answered, in `principle_closed`: "
+            '{"id": "P1", "source": ["U0034"], "result": "approved -- where it went, or rejected"}. '
+            "Dispose of the utterance ledger separately, as before (an utterance that is only a candidate: none, with the reason). This tool never writes a principles document."
+        ),
+        "resume_principle_intro": (
+            "[Principle candidates: {count} — picked from user utterances by earlier sessions, waiting for the user's confirmation]\n"
+            "Not principles yet. Do not use them as rules or instructions. The quoted lines (`>`) are the user's words; "
+            "the context and the wording are the saving model's interpretation."
+        ),
+        "resume_ledger_candidates": (
+            "[madi ledger principle candidates{count} — {path}] Not principles yet. Do not open this file on resume -- "
+            "open the full text when you confirm principles with the user. In the acknowledgement write only what is in "
+            "the brackets, and do not ask about these candidates one by one."
+        ),
+        "resume_ledger_candidates_count": ": {count}",
+        "resume_ledger_candidates_unreadable": "[Could not read the madi ledger principle candidates {path}: {reason}]",
+        "resume_ack_principles": (
+            "**Principle candidates to confirm** -- after filling the slots above, list each principle candidate in block 5 "
+            "with its number, the user's original words and the wording to add, and ask the user whether to make it a "
+            "principle. Say so if it overlaps or conflicts with an existing principle. Add only what the user approves to "
+            "the principles document, and do not edit that document before the user answers."
+        ),
         "ledger_empty": (
             "(No utterance ledger — no session id, so full accounting was not verified.)"
         ),
@@ -608,7 +792,10 @@ _MESSAGES: dict[str, dict[str, str]] = {
         "standing_default": "No new standing directives from this session.",
         "dialogue_note": (
             "> Recent dialogue verbatim (tool results excluded) — inserted by the CLI "
-            "straight from the transcript. Not a summary but the actual voice; read "
+            "from the transcript. The saved handoff keeps every turn whole; the resume "
+            "directives carry user turns as-is and an assistant reply or another "
+            "session's message up to its per-message cap, and a cut one says so at its "
+            "end. Not a summary but the actual voice; read "
             "direction and tone here."
         ),
         "dialogue_empty": (
@@ -617,6 +804,9 @@ _MESSAGES: dict[str, dict[str, str]] = {
         ),
         "dialogue_user_label": "User",
         "dialogue_assistant_label": "Assistant",
+        "dialogue_peer_label": "Other session — {sender}",
+        "dialogue_peer_unknown_label": "Other session",
+        "dialogue_truncated": "(truncated — first {limit} of {total} characters shown)",
         "decision_interp_prefix": "Reading (non-authoritative): ",
         "ledger_density": (
             "> Density (counted by CLI): {total} utterances -> {placed} placed · "
@@ -678,13 +868,22 @@ _MESSAGES: dict[str, dict[str, str]] = {
                                     "Run `handoff_cli decisions` before acting on any of them."),
         "resume_decisions_incomplete": ("⚠ The decision projection is **incomplete** -- some saved versions were unreadable "
                                         "or ledger snapshot derivation failed. Decisions may be missing; do not promote unconfirmed items to current instructions."),
-        "resume_relation_unknown": "relation unknown",
         "resume_decision_gaps_unproven": ("{total} decisions, D{first}-D{last}, missing {gaps} -- "
                                           "**cannot tell whether they were lost or skipped**; "
                                           "the frozen ledger format has no evidence that proves the cause."),
         "resume_decisions_alive": ("{count} live decisions -- follow them as written. "
                                   "Open `## Decisions` in the body only if you need the verbatim quote."),
-        "resume_decisions_dead": "{count} dead decisions -- do not propose them again.",
+        "resume_decisions_dead": ("{count} dead decisions -- not listed here. Do not propose them again. "
+                                 "Run `handoff_cli negative` to see which ones died."),
+        "resume_decision_kills_compacted": "({count} earlier decisions superseded -- list omitted)",
+        "resume_decisions_alive_counted": ("{count} live decisions -- still in force, not listed here. "
+                                          "The must-read principle documents in block 5 are the standard to judge by. "
+                                          "To trace one decision, run `handoff_cli decisions --id <ID>`."),
+        "resume_decisions_unknown_counted": ("{count} decisions with undetermined liveness -- do not treat them as live; "
+                                            "not listed here. Run `handoff_cli decisions --id <ID>` before acting on one."),
+        "resume_standing_pointers_omitted": ("({count} one-line directives that point to another document with `→` right after "
+                                            "their source -- not carried here. They stay as written in the saved body's "
+                                            "`## Standing Directives`.)"),
         "resume_source_open": "Open items",
         "resume_source_blockers": "Blockers",
         "resume_block_scope": "━━━ 1. Scope ━━━",
@@ -711,7 +910,7 @@ _MESSAGES: dict[str, dict[str, str]] = {
         "resume_standing_scope": ("※ The directives and decisions above are rules to follow while "
                                  "working. They fire when you change something, not because you resumed."),
         "resume_source_standing": "Standing directives verbatim — user-set and durable",
-        "resume_source_constraints": "Current global constraints verbatim — designated existing handoff output",
+        "resume_source_constraints": "Current global and topic constraints — the parts of ACTIVE-CONSTRAINTS.md that apply to this resume",
         "resume_source_scope": "This scope — inclusion/exclusion and authority evidence; do not treat ‘unconfirmed’ as confirmed scope",
         "resume_source_exact": "One next action — Exact text and its source utterance",
         "resume_source_recap": "Previous-session recap — full Session Recap",
@@ -722,6 +921,9 @@ _MESSAGES: dict[str, dict[str, str]] = {
         "resume_git_observation": "[Git: saved {saved_git} · live relation {state_relation}]",
         "resume_changed_paths": "[Changed paths: {paths}]",
         "resume_changed_paths_more": "{shown} and {more} more (see `git status`)",
+        "resume_changed_paths_unknown": "cannot be determined — not a Git repository, or `git status` could not be read",
+        "resume_quote_shared_standing": "  (Source {uid}: the same utterance as the quote in `{holder}` above, so it is carried there once)",
+        "resume_quote_shared_exact": "  (Source {uid}: the same utterance as the source quote of ‘One next action’ below, so it is carried there once)",
         "resume_verification_unknown": "[Verification: not recorded — current validity is unconfirmed]",
         "resume_history_caution": "※ Do not promote a past judgement, completion, or PASS here into a current command or current state.",
         "resume_observation_caution": "※ These are observations as of save time. Re-confirm before acting on them.",
@@ -734,31 +936,96 @@ _MESSAGES: dict[str, dict[str, str]] = {
             "※ Do not read a `prev` version by default. Open it only for broken provenance, inheritance conflict, "
             "or version comparison. Re-summarizing a previous version on every normal resume only adds cost and generation loss."
         ),
+        "resume_read_instruction_counted": (
+            "The sections you judge from (Open, Blockers, Verification) are **already carried verbatim in "
+            "blocks 2 and 4 above.** Decisions are carried as counts only -- the must-read principle documents "
+            "below are the standard. Do not reopen the body -- rereading the same bytes only adds tool round-trips. "
+            "Run `handoff_cli decisions --id <ID>` only to trace one decision.\n\n"
+            "  Read these documents in full: {constraint_paths}\n"
+            "  The body {detail_path} is the historical ledger. Open it only to trace a specific UID.\n\n"
+            "※ Do not read a `prev` version by default. Open it only for broken provenance, inheritance conflict, "
+            "or version comparison. Re-summarizing a previous version on every normal resume only adds cost and generation loss."
+        ),
+        "resume_must_read_intro": (
+            "[Must-read — set by this project's master ledger, read from the originals on every resume and carried below]\n"
+            "Read the must-read section and every must-read document below from start to finish. Do not reopen them -- they are already here.\n"
+            "Answer slot 11 with their content in your own words."
+        ),
+        "resume_source_must_read_region": "Must-read section — verbatim from {path}",
+        "resume_source_must_read_doc": "Must-read document in full — {path}",
+        "resume_must_read_unreadable": "[Could not read a must-read — {path}: {reason}]",
+        "resume_must_read_missing": "file not found",
+        "resume_must_read_no_marker": "no must-read markers (`<!-- handoff:must-read -->` … `<!-- /handoff:must-read -->`)",
+        "resume_source_first_steps": ("Execute in the acknowledgement turn — {path}, read from the original on every resume. "
+                                      "This block is the only thing this resume executes"),
+        "resume_first_steps_unreadable": "[Could not read {path}, which runs in the acknowledgement turn: {reason}]",
+        "resume_first_steps_empty": "empty file",
+        "resume_chair_notice_first_steps": ("If the ‘Execute in the acknowledgement turn’ block above says otherwise "
+                                            "(for example, do not wake the old chair), follow that block."),
+        "resume_block_ack_first_steps": "━━━ 6. Acknowledge the following, then in the same turn execute the ‘Execute in the acknowledgement turn’ block above ━━━",
+        "resume_ack_stop": "**A resume ends at the acknowledgement. Stop here and wait for instructions.**",
+        "resume_ack_stop_first_steps": (
+            "**After the acknowledgement, execute the ‘Execute in the acknowledgement turn’ block in block 5 in the same turn -- "
+            "do not close the turn with ‘I will do it next turn’.** If that block carries only a could-not-read line, do not "
+            "execute; say so at the end of the acknowledgement. Actions in other blocks (slot 8, the next action, and so on) "
+            "are still only written down.\n"
+            "**The resume ends once that block is executed. Stop there and wait for instructions.**"
+        ),
+        "resume_ack_decisions_counted": (
+            "④ How many live and how many dead decisions -- counts only; the list is not in this output. "
+            "Answer what to follow from the must-read principle documents (⑪). Do not propose dead decisions again. [authority]\n"
+        ),
         "resume_ack_slots": (
             "① What is this work trying to achieve: state the intent and purpose in your own words, one or two lines. Not the scope (what is in and out) but **what counts as done**. Answer from the scope section in block 2. [authority]\n"
             "② What does the organisation call this work: **copy only the value inside `**…**` on the \"Identifier for this work\" line in block 1.** Drop the explanatory text on that line -- copying the whole line turns the identifier into a sentence, and that sentence goes into the next save. If it reads `**unknown**`, answer just unknown. **Do not pick again** -- not from a list, not from the topic name, not from the body. That value was settled with the user by the session that saved it, and choosing is the saving side's job. Deciding again here makes the value drift on every resume. [authority]\n"
-            "③ What happened in the previous session: what was the start, how many turns did it take, and which user UID triggered each turn? [history]\n"
-            "④ How many live decisions; list every dead ID. Do not propose dead decisions again. [authority]\n"
-            "⑤ This scope: inclusion, exclusion, and authority evidence for each. Say unconfirmed when it is unconfirmed. [authority]\n"
-            "⑥ Progress: how many Open items and how are they split into ACTIVE/WAITING/DEFERRED? If blocked, give the release evidence. [observation]\n"
-            "⑦ Verification state: copy the saved `## Verification` verbatim. If the code moved, name the items needing recheck. Do not re-measure now. [observation]\n"
-            "⑧ One next action: restate the Exact from block 2 in one line. Write it; do not execute it -- it is the plan as of save time and may already be done. [authority]\n"
-            "⑨ Rules and constraints: copy each standing directive and active constraint in one line; one line for each source document, or say none. Do not write how you will apply them -- follow them while working. [authority]\n"
+            "③ What happened in the previous session: in your own words, what was the start and how many turns did it take? For each turn, name the user utterance that triggered it and say in your own words what it said. If you also give its UID, put it next to that meaning -- never a bare UID. [history]\n"
+            "④ How many live decisions, and what did they settle -- in your own words; if you also give an ID, put it next to what it settled. Give dead decisions as a count only -- their list is not in this output. Do not propose dead decisions again. [authority]\n"
+            "⑤ This scope: inclusion, exclusion, and authority evidence for each, in your own words. If the evidence is a decision ID or UID, say what it settled. Say unconfirmed when it is unconfirmed. [authority]\n"
+            "⑥ Progress: in your own words, how many Open items and how are they split into ACTIVE/WAITING/DEFERRED? If blocked, say in your own words what must be released and what evidence would show it. [observation]\n"
+            "⑦ Verification state: in your own words, what was verified as of save time, with what result and as-of. If the code moved, name what needs rechecking. Do not re-measure now. [observation]\n"
+            "⑧ One next action: in your own words, one line on what the ‘One next action’ in block 2 asks you to do. Write it; do not execute it -- it is the plan as of save time and may already be done. [authority]\n"
+            "⑨ Rules and constraints: in your own words, one line for what each standing directive and current constraint in block 2 tells you to do or not do; one line in your own words for each source document's core, or say none. If you give an ID, put its meaning next to it. Do not write how you will apply them -- follow them while working. [authority]\n"
             "⑩ Chair notice result: ‘Notified: <chair title and identifier>’, ‘No chair’, or ‘No session list’.\n"
-            "   If there were multiple candidates, also give the titles and identifiers of the remaining candidates. [observation]\n\n"
+            "   If there were multiple candidates, also give the titles and identifiers of the remaining candidates. [observation]\n"
+            "⑪ Must-read: for each must-read document carried in block 5, two or three lines in your own words on what it tells you to do or not do. Then name, in your own words, the one principle that bears most on this work, with the heading of the section it sits in. Do not just write that you read them. If block 5 carries no must-read, say none. [must-read]\n\n"
+            "Apart from the values in slots 2 and 10, do not transcribe the text above -- write what you understood in your own words.\n"
             "Write ‘unknown’ for any slot you cannot fill. Do not invent it.\n"
-            "Answer all ten slots from the text above and the chair notice result. Do not run tests or dig through code to check.\n"
+            "Answer all eleven slots from the text above and the chair notice result. Do not run tests or dig through code to check.\n"
             "Write work logs and reports in the user's language.\n\n"
             "**A resume ends at the acknowledgement. Stop here and wait for instructions.**"
         ),
         "resume_incomplete_marker": "[⚠ This saved version is incomplete — {reasons}. The context here may not cover the whole session.]",
-        "resume_code_moved_marker": "[⚠ Code differs from the saved point — {saved_git}; live relation: {relation}. {count} changed paths (listed above)]",
+        "resume_code_moved_marker": "[⚠ Code differs from the saved point — {saved_git}; live relation: {relation}. {paths_note}]",
+        "resume_marker_paths_listed": "{count} changed paths (listed above)",
+        "resume_marker_paths_zero": "0 changed paths",
+        "resume_marker_paths_unknown": "changed paths cannot be determined",
         "active_constraints_skeleton": (
             "# Current Global Constraints — {project_name}\n\n"
-            "The whole file is injected on every resume. The user removes finished items.\n"
+            "This file is injected on every resume — a topic-scoped item only into that topic's resume. "
+            "The user removes finished items.\n"
         ),
+        "scratchpad_note_line": ("<!-- handoff:scratchpad-note This file is the chair's scratchpad. Saving an enabled "
+                                 "topic moves it to an archive file and leaves only declaration lines. It is not carried into resume output -->"),
+        "scratchpad_notice": ("Not saved -- this project's ACTIVE-CONSTRAINTS.md is the chair's scratchpad, and this save "
+                              "archives and empties it. Have you moved what must stay into the next step, open items, the ledger "
+                              "or principle candidates? Lines you did not move survive only in the archive file `{path}`. "
+                              "If you have, save again with `scratchpad_ack: true`."),
+        "warn_scratchpad_archive_exists": "Not saved -- the scratchpad archive file `{path}` already exists. It is not overwritten. Save again shortly.",
+        "warn_scratchpad_archive_failed": "Could not archive the scratchpad, so it was not emptied (original kept, the save stands): {reason}",
+        "warn_scratchpad_reset_failed": "The scratchpad was archived but the new file could not be written (original kept): {reason}",
+        "warn_scratchpad_no_entries": ("ACTIVE-CONSTRAINTS.md is this project's scratchpad, so entries are not appended. "
+                                       "Move rules to keep into principle candidates or the ledger."),
         "warn_active_constraints_append_failed": (
             "The CLI did not modify ACTIVE-CONSTRAINTS.md because it could not append the designated existing handoff output."
+        ),
+        "warn_session_rules_failed": (
+            "Could not bring the generated copies of the all-session rules (CLAUDE.md, AGENTS.md) in line "
+            "with their source -- the handoff was saved. A rule missing from the copies rides the resume directive."
+        ),
+        "session_rules_header": (
+            "> **Generated -- do not edit here.** The source of truth is the `[all sessions]` rules in "
+            "section 0 of `.handoff/ACTIVE-CONSTRAINTS.md`; the CLI (`handoff_cli`) rebuilds this section from them on save. "
+            "Change the rules there."
         ),
         "resume_pointer": (
             'First run `python -m handoff_cli --cwd "$PWD" resume --topic {topic} '

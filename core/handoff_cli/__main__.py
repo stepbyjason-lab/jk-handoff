@@ -93,7 +93,7 @@ def main(argv=None) -> int:
     # 결정 색인 — `<id>` 하나로 그 결정의 일생(생사·관계·체인)을 낸다.
     p_dec = sub.add_parser("decisions")
     p_dec.add_argument("--root", default=None)
-    p_dec.add_argument("--id", default=None, help="이 결정의 일생만 (생략하면 전부)")
+    p_dec.add_argument("--id", default=None, help="이 결정의 일생과 항목 전문 (생략하면 전부, 머리줄만)")
     p_dec.add_argument("--all", action="store_true", help="archived 토픽도 포함")
 
     # 부정 색인 — 실패·폐기·죽은 결정만. 「이거 해봤나?」 에 답한다.

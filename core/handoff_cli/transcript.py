@@ -91,8 +91,19 @@ def _peer_text(content: str) -> str:
     return f"[{who}] {body}" if body else f"[{who}]"
 
 
+def _peer_sender(content: str) -> str | None:
+    """보낸 세션 이름. 래퍼나 이름 속성이 없으면 `None` — 이름을 지어내지 않는다."""
+    block = _PEER_BLOCK.search(content)
+    name = _PEER_NAME.search(block.group(1)) if block else None
+    return (name.group(1).strip() or None) if name else None
+
+
 def _peer_row(record: dict) -> dict | None:
-    """다른 세션이 보낸 발화면 대장 행으로, 아니면 `None`."""
+    """다른 세션이 보낸 발화면 대장 행으로, 아니면 `None`.
+
+    `sender` 는 대화 꼬리 라벨이 쓴다(R14-H1 S3). 본문 접두(`[이름] `)를 다시 파싱하지
+    않도록 수집하는 자리에서 값으로 낸다.
+    """
     message = record.get("message") or {}
     if message.get("role") != "user":
         return None
@@ -100,7 +111,38 @@ def _peer_row(record: dict) -> dict | None:
     if not isinstance(content, str) or _PEER_TAG not in content:
         return None
     return {"ts": record.get("timestamp"), "record": record.get("uuid"),
-            "text": _peer_text(content), "kind": "peer", "role": "user"}
+            "text": _peer_text(content), "kind": "peer", "role": "user",
+            "sender": _peer_sender(content)}
+
+
+#: 작업 중에 온 사용자 말을 Claude Code 가 감싸는 안내문(R16-H3 V1 · U25). 앱은 글 블록 **하나**에
+#: 「여는 줄 + 사용자 글 + 빈 줄 + 닫는 문단」을 통째로 넣는다(실측 4,483건 전부). 그래서 블록
+#: 전체가 이 꼴일 때만 벗긴다 — 블록 중간에 나오는 것은 붙여 넣은 로그이고 사용자 글이다.
+_MIDTURN_BLOCK = re.compile(
+    r"The user sent a new message while you were working:\n(.*)\n\n"
+    r"This is how Claude Code surfaces messages the user sends mid-turn[^\n]*\s*", re.S)
+#: 앱은 같은 안내문 안에서 사용자 말 **앞에** 제 알림을 끼우기도 한다(실측 16행). 남겨 두면 글이
+#: 하네스 표식으로 시작해 뒤의 사용자 말까지 `system` 이 되고 인용 권위를 잃는다.
+_LEADING_REMINDERS = re.compile(r"(?:\s*<system-reminder\b[^>]*>.*?</system-reminder[^>]*>)+\s*", re.S)
+
+
+def _unwrap_midturn(content) -> tuple[object, bool]:
+    """글 블록마다 앱 안내문을 벗긴 새 본문과, 벗긴 블록이 있었는지. 원래 값은 바꾸지 않는다."""
+    if not isinstance(content, list):
+        return content, False
+    out, unwrapped = [], False
+    for block in content:
+        text = block.get("text") if isinstance(block, dict) and block.get("type") == "text" else None
+        match = _MIDTURN_BLOCK.fullmatch(text) if isinstance(text, str) else None
+        if match:
+            body = match.group(1)
+            # 알림만 있고 사용자 말이 없으면 알림을 그대로 둔다 — 행은 `system` 으로 남는다.
+            lead = _LEADING_REMINDERS.match(body)
+            if lead and body[lead.end():].strip():
+                body = body[lead.end():]
+            block, unwrapped = {**block, "text": body}, True
+        out.append(block)
+    return out, unwrapped
 
 
 def _project_slug(cwd: str) -> str:
@@ -219,13 +261,21 @@ def _claude_rows(handle) -> list[dict]:
         message = record.get("message") or {}
         role = message.get("role")
         if role == "user":
-            text = _user_text(message.get("content"))
+            content, unwrapped = _unwrap_midturn(message.get("content"))
+            text = _user_text(content)
+            # 이미지만 보낸 말은 안내문을 벗기면 글이 빈다. 행이 사라지지 않게 자리표시로 남긴다(V3).
+            textless = unwrapped and not text.strip()
+            if textless:
+                # 그런 블록도 없으면 받은 글 그대로 둔다 — 행이 빠지면 뒤 U-ID 가 모두 밀린다(V4).
+                text = (_textless_text([b for b in content if not (
+                            isinstance(b, dict) and b.get("type") == "tool_result")])
+                        or _user_text(message.get("content")))
             if text:
                 # 레코드 아이디를 함께 낸다 — 압축이 옮겨 적은 복사본은 **같은 레코드**라
                 # 이 값이 같고, 서로 다른 발화는 본문·시각이 같아도 다르다(`_carry_key`).
                 rows.append({"ts": record.get("timestamp"),
                              "record": record.get("uuid"), "text": text,
-                             "role": "user"})
+                             "role": "user", "textless": textless})
         elif role == "assistant":
             # **조수의 말도 같은 판독에서 낸다.** 대장은 사람 발화만 쓰지만 대화 꼬리는
             # 둘 다 쓴다. 따로 읽으면 두 목록을 사후에 이어야 하고, 그 잇기가 이 라운드에서
@@ -347,6 +397,15 @@ _CODEX_PEER_BLOCK = re.compile(
     r"\s*<input>(.*)</input>\s*</codex_delegation>\s*", re.S)
 
 
+def _codex_peer_sender(output) -> str | None:
+    """봉투의 보낸 스레드 값. 봉투를 가를 수 없으면 `None` 이다(R14-H1 S3)."""
+    if isinstance(output, str):
+        block = _CODEX_PEER_BLOCK.fullmatch(output)
+        if block and block.group(1).strip() and block.group(2).strip():
+            return block.group(1).strip()
+    return None
+
+
 def _codex_peer_text(output) -> str:
     """수신 봉투만 벗긴다. 가를 수 없는 출력도 대장에서 빠뜨리지 않는다."""
     if isinstance(output, str):
@@ -357,6 +416,15 @@ def _codex_peer_text(output) -> str:
             return output
     # 빈 값·비문자열도 보이는 행이 필요하다. 판독의 빈 본문 필터에 잃지 않는다.
     return json.dumps(output, ensure_ascii=False)
+
+
+#: 앞 조수 말(R17)을 찾는 데만 쓰는 조수 행. Codex 꼬리에 조수 응답을 더하면 꼬리 30건의 구성이
+#: 바뀌므로(기획서 §4-g) `read_session` 은 이 행을 대장·접기·꼬리 목록에 넣지 않는다.
+CONTEXT = "context"
+
+
+def _codex_context(record: dict, text: str) -> dict:
+    return {"ts": record.get("timestamp"), "text": text, "role": "assistant", "kind": CONTEXT}
 
 
 def _codex_rows(handle) -> list[dict]:
@@ -435,6 +503,10 @@ def _codex_rows(handle) -> list[dict]:
         # payload 양쪽 표시를 여기서 한 번 걸러 같은 입력을 보게 한다.
         if record.get("isCompactSummary") or payload.get("isCompactSummary"):
             continue
+        if payload.get("type") == "agent_message":  # 옛 판의 조수 말 자리(①과 같은 판)
+            if isinstance(payload.get("message"), str):
+                rows.append(_codex_context(record, payload["message"]))
+            continue
         if payload.get("type") == "user_message":
             text = payload.get("message")
             if isinstance(text, str):
@@ -446,6 +518,12 @@ def _codex_rows(handle) -> list[dict]:
         item = payload.get("item")
         if not isinstance(item, dict):
             continue
+        if item.get("type") == "AgentMessage":
+            blocks = item.get("content")
+            rows.append(_codex_context(record, "\n".join(
+                b["text"] for b in (blocks if isinstance(blocks, list) else [])
+                if isinstance(b, dict) and isinstance(b.get("text"), str))))
+            continue
         if (item.get("type") == "FunctionCallOutput"
                 and item.get("name") == "send_message_to_thread"):
             item_id = item.get("id")
@@ -454,7 +532,8 @@ def _codex_rows(handle) -> list[dict]:
                     continue
                 peer_ids.add(item_id)
             rows.append({"ts": record.get("timestamp"), "record": item_id,
-                         "text": _codex_peer_text(item.get("output")), "kind": "peer"})
+                         "text": _codex_peer_text(item.get("output")), "kind": "peer",
+                         "sender": _codex_peer_sender(item.get("output"))})
             continue
         if item.get("type") != "UserMessage":
             continue
@@ -470,7 +549,7 @@ def _codex_rows(handle) -> list[dict]:
                          "record": item.get("id"),
                          "client_id": item.get("client_id"), "textless": textless})
     for row in rows:
-        if row.get("kind") == "peer":
+        if row.get("kind") in ("peer", CONTEXT):
             continue  # 보낸 스레드의 발화는 호스트·client_id와 무관하게 비사람이다.
         # The event channel identifies input, not its author. Keep caller briefs and
         # automation in the ledger, but without human authority.
@@ -793,6 +872,7 @@ def read_session(paths, since=None, fmt: str = "claude", tail_limit: int = 30) -
         raise ValueError(f"알 수 없는 트랜스크립트 형식: {fmt} (claude|codex)")
 
     collected: list[dict] = []
+    spoken: list[dict] = []  # 앞 조수 말을 찾는 순서표. 대장·꼬리는 이 목록을 보지 않는다.
     carried = set()
     malformed = 0
     unreadable: list[str] = []
@@ -816,10 +896,17 @@ def read_session(paths, since=None, fmt: str = "claude", tail_limit: int = 30) -
                    "role": raw.get("role") or "user"}
             if raw.get("textless"):
                 row["textless"] = True
+            if raw.get("sender"):
+                row["sender"] = raw["sender"]
+            if row["kind"] == CONTEXT:
+                spoken.append(row)
+                continue
             fresh.append(row)
-        # **레코드 아이디로 가른다.** 압축이 옮겨 적는 것은 같은 레코드라 아이디가 같고,
-        # 서로 다른 발화는 본문과 시각이 같아도 다르다.
-        collected.extend(row for row in fresh if _carry_key(row) not in carried)
+            # **레코드 아이디로 가른다.** 압축이 옮겨 적는 것은 같은 레코드라 아이디가 같고,
+            # 서로 다른 발화는 본문과 시각이 같아도 다르다.
+            if _carry_key(row) not in carried:
+                collected.append(row)
+                spoken.append(row)
         carried.update(k for k in map(_carry_key, fresh) if k is not None)
 
     # 시각 순서로 한 번만 정렬한다 — 대장 번호와 꼬리 순서가 같은 기준을 쓴다.
@@ -841,6 +928,17 @@ def read_session(paths, since=None, fmt: str = "claude", tail_limit: int = 30) -
         numbered += 1
         row["uid"] = f"U{numbered:04d}"
         ledger.append(row)
+
+    # 사람 발화마다 **바로 앞 조수 말**을 붙여 둔다 — 원칙 후보(R17)의 문맥이다. 짧은 답은
+    # 앞말이 있어야 뜻이 통하고, 모델이 옮겨 적게 하면 바뀐 것을 아무도 모른다. **시각 순서로**
+    # 찾는다 — 파일 순서로 찾으면 시각이 뒤섞인 전사에서 앞말이 바뀐다(리뷰 1 F2). 시각이 없는
+    # 말은 누구의 앞말인지 알 수 없어 쓰지 않는다(리뷰 2 F4).
+    before = None
+    for row in sorted((r for r in spoken if parse_ts(r["ts"])), key=lambda r: parse_ts(r["ts"])):
+        if row["role"] != "user":
+            before = row["text"]
+        elif row["kind"] == "user":
+            row["before"] = before
 
     # 꼬리는 **노이즈를 뺀** 대화의 마지막 `tail_limit` 건이다. 같은 목록에서 고르므로
     # 여기 든 사람 발화는 위에서 받은 `uid` 를 그대로 갖는다.

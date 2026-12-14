@@ -6,11 +6,12 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 from pathlib import Path
 
-from . import atomicio, current, detail, messages, repo, status as status_mod, topics
+from . import atomicio, current, detail, messages, principles, repo, status as status_mod, topics
 from . import transcript as transcript_mod
 
 __all__ = ["cmd_save", "cmd_list", "cmd_find", "cmd_resume", "cmd_archive", "cmd_reindex",
@@ -257,7 +258,7 @@ def _decision_projection(resolved, topic: str) -> dict:
         "complete": topic not in snapshot["topology"]["incomplete_topics"]})
 
 
-def _render_decisions(projection: dict, lang: str) -> str:
+def _render_decisions(projection: dict, lang: str, counted: bool = False) -> str:
     """**투영본을 표시만 한다.** 사슬을 걷지 않고, 최신판을 고르지 않고, 생사를 추론하지
     않고, ID 를 해석하지 않고, 예외를 잡아 빈 자료구조에 의미를 부여하지 않는다.
 
@@ -283,22 +284,75 @@ def _render_decisions(projection: dict, lang: str) -> str:
     if not complete:
         parts.append(messages.msg("resume_decisions_incomplete", lang))
 
+    # 죽은 결정은 수만 싣는다(R16-H2 S6) — 목록은 `negative` 가 낸다. 살아 있는 결정
+    # 머리줄의 「앞 결정을 죽이는 관계」 나열도 수로 줄인다(S7). 투영은 건드리지 않는다.
+    # `counted` 는 필독 원칙 문서가 실린 재개다(R16-H3 S1) — 판단 기준이 그 문서이므로 살아
+    # 있는 결정·판정 불가 결정도 수만 싣는다. 총건수·빈 번호·불완전 경고·죽은 결정 줄은 같다(S2).
+    compact = None if counted else (lambda i: _compact_kill_relations(i["display"], lang))
     for key, state, line_of in (
-            ("resume_decisions_alive", "alive", lambda i: i["display"]),
-            ("resume_decisions_unknown", "unknown", lambda i: i["display"]),
-            ("resume_decisions_dead", "dead",
-             lambda i: "- **%s** — %s" % (i["id"], ", ".join(i["killed_by"])
-                                          or messages.msg("resume_relation_unknown", lang))),
+            ("resume_decisions_alive_counted" if counted else "resume_decisions_alive",
+             "alive", compact),
+            ("resume_decisions_unknown_counted" if counted else "resume_decisions_unknown",
+             "unknown", compact),
+            ("resume_decisions_dead", "dead", None),
     ):
         group = [i for i in items if i["state"] == state]
         if group:
-            parts.append(messages.msg(key, lang, count=len(group))
-                         + "\n" + "\n".join(line_of(i) for i in group))
+            head = messages.msg(key, lang, count=len(group))
+            parts.append(head if line_of is None
+                         else head + "\n" + "\n".join(line_of(i) for i in group))
     return "\n\n".join(part for part in parts if part)
 
 
-def _changed_paths_text(paths: list[str], lang: str) -> str:
-    """화면용 변경 경로 문자열. 앞 상한개만 싣고 나머지는 개수로 줄인다."""
+#: 머리줄에서 앞 결정을 죽이는 관계 하나 — 파서(`detail._RELATION_RE`)와 같은 대상 문법.
+_KILL_RELATION_RE = re.compile(
+    r"\s*\b(?:" + "|".join(detail.RELATION_KILLS) + r")\s*[:：]\s*[^\s,)\]]+\s*,?")
+
+
+def _compact_kill_relations(display: str, lang: str) -> str:
+    """머리줄의 REVERSES/SUPERSEDES/ABANDONS/RETRIES 나열을 「앞 결정 N건 대체」로 줄인다.
+
+    한 결정이 앞 결정 수백 건을 대체하면 머리줄 하나가 수 KB 가 된다(video-studio D358
+    실측 219건·8.5KB). 다른 관계와 머리줄 아래 줄은 그대로 둔다. 없으면 바이트 그대로.
+    """
+    head, sep, rest = display.partition("\n")
+    count = len(_KILL_RELATION_RE.findall(head))
+    if not count:
+        return display
+    head = _KILL_RELATION_RE.sub("", head)
+    head = re.sub(r",\s*\)", ")", re.sub(r"\(\s+", "(", head))
+    head = re.sub(r"\s*\(\s*\)", "", head).rstrip()
+    return (head + " " + messages.msg("resume_decision_kills_compacted", lang, count=count)
+            + sep + rest)
+
+
+#: 출처 부분 바로 뒤에서 다른 문서를 가리키는 상시 규율 머리줄(R16-H3 §4-b).
+#: `- **<ID>** — 출처: <UID …> · user → <대상> …` — 저장 경로는 이 꼴을 만들지 않는다. 손으로
+#: 고친 옛 본문이 승계로 이어진 것이다. 출처 뒤가 아닌 자리의 화살표는 가리킴이 아니다.
+_STANDING_POINTER_RE = re.compile(r"^- \*\*[^*\r\n]+\*\* — 출처: [^\r\n]*? · user → \S")
+
+
+def _drop_standing_pointers(items: list[str]) -> tuple[list[str], int]:
+    """빈 줄을 빼고 머리줄 하나뿐인 가리킴 항목을 뺀다. `(남은 항목, 뺀 수)`."""
+    kept: list[str] = []
+    dropped = 0
+    for text in items:
+        lines = [line for line in text.split("\n") if line.strip()]
+        if len(lines) == 1 and _STANDING_POINTER_RE.match(lines[0]):
+            dropped += 1
+            continue
+        kept.append(text)
+    return kept, dropped
+
+
+def _changed_paths_text(paths: list[str] | None, lang: str) -> str:
+    """화면용 변경 경로 문자열. 앞 상한개만 싣고 나머지는 개수로 줄인다.
+
+    `None` 은 **알 수 없음**이다(Git 이 아님·`git status` 실패, R14-H1 S4). 확인된 0건(`[]`)과
+    같은 「없음」으로 찍으면 변경을 보지 못한 재개가 변경이 없다고 단정한다.
+    """
+    if paths is None:
+        return messages.msg("resume_changed_paths_unknown", lang)
     if not paths:
         return messages.msg("resume_none", lang)
     shown = ", ".join(paths[:_RESUME_PATH_SHOW_LIMIT])
@@ -319,6 +373,11 @@ def resume_directives(project_name: str, topic: str, lang: str, *, project_root:
                       live_changed_paths: list[str] | None = None,
                       trust_markers: list[str] | None = None,
                       constraint_paths: list[str] | None = None,
+                      must_read: list[tuple[str, str]] | None = None,
+                      first_steps: tuple[str, str] | None = None,
+                      principle_items: list[str] | None = None,
+                      ledger_candidates: str | None = None,
+                      decisions_counted: bool = False,
                       work_id: str = "") -> str:
     """재개 시점에 CLI 가 직접 내는 지시문. `cmd_resume` 결과의 `resume_directives`.
 
@@ -331,7 +390,7 @@ def resume_directives(project_name: str, topic: str, lang: str, *, project_root:
     **마지막 블록은 복명이다.** 뒤에 블록을 더 붙이면 「여기서 멈추고 지시를 기다린다」가
     마지막 줄이 아니게 되고, 재개가 다음 행동으로 미끄러진다.
     """
-    live_changed_paths = live_changed_paths or []
+    # `live_changed_paths=None` 은 「알 수 없음」으로 그대로 둔다 — 빈 목록으로 접지 않는다.
     trust_markers = trust_markers or []
     constraint_paths = constraint_paths or []
     def source(label: str, value: str) -> str:
@@ -386,22 +445,113 @@ def resume_directives(project_name: str, topic: str, lang: str, *, project_root:
         messages.msg("resume_observation_caution", lang),
         "",
         messages.msg("resume_block_read", lang),
-        messages.msg("resume_read_instruction", lang, detail_path=detail_path,
+        # 결정을 건수만 실은 재개는 「Decisions 가 원문으로 실려 있다」고 말하지 않는다(R16-H3 S1).
+        messages.msg("resume_read_instruction_counted" if decisions_counted
+                     else "resume_read_instruction", lang, detail_path=detail_path,
                      constraint_paths=(", ".join(constraint_paths)
                                        if constraint_paths else messages.msg("resume_none", lang))),
         "",
+        # 필독은 「가서 읽어라」가 아니라 **적재**한다(R16 S2) — 재개마다 원본에서 읽은 전문.
+        *([messages.msg("resume_must_read_intro", lang),
+           "\n\n".join(source(label, body) if label else body for label, body in must_read),
+           ""] if must_read else []),
+        # 원칙 후보(R17)는 필독 바로 뒤에 싣는다 — 방금 읽은 원칙과 견줄 수 있는 자리다. 권한
+        # 블록(2)에 실으면 확인받지 않은 말이 지킬 규칙으로 읽힌다. 없으면 아무것도 싣지 않는다.
+        # madi 대장 후보는 건수와 경로 한 줄만 저장본 후보 **뒤**에 싣는다(R17-H2).
+        *([*([messages.msg("resume_principle_intro", lang, count=len(principle_items)),
+              _defuse_block_markers("\n".join(principle_items))] if principle_items else []),
+           *([ledger_candidates] if ledger_candidates else []),
+           ""] if principle_items or ledger_candidates else []),
+        # 토픽의 FIRST-STEPS.md(R16-H2) — 이 재개에서 **실행하는** 유일한 블록. 없으면 아무것도 싣지
+        # 않아 출력이 바이트까지 그대로다. 도구는 통솔을 모른다 — 파일이 있느냐만 본다.
+        *([(source(*first_steps) if first_steps[0] else first_steps[1]), ""] if first_steps else []),
         # 세션 목록은 모델만 볼 수 있다. 비교 루트는 저장 머신 경로가 아닌 live 루트다.
         messages.msg("resume_chair_notice", lang, project_root=project_root,
-                     project_name=project_name, topic=topic),
+                     project_name=project_name, topic=topic)
+        + ("\n" + messages.msg("resume_chair_notice_first_steps", lang) if first_steps else ""),
         "",
         # 복명이 **마지막 블록**이다. 뒤에 블록을 더 붙이면 「여기서 멈추고 지시를
         # 기다린다」가 마지막 줄이 아니게 되고, 그 자리에 있던 로그 언어 안내가
         # 재개의 끝맺음을 덮었다. 옛 판(v6)도 복명 문단으로 끝났고 그래서 재개가
         # 다음 행동으로 미끄러지지 않았다 — 로그 언어는 복명 슬롯 꼬리로 옮겼다.
-        messages.msg("resume_block_ack", lang),
-        messages.msg("resume_ack_slots", lang),
+        messages.msg("resume_block_ack_first_steps" if first_steps else "resume_block_ack", lang),
+        _ack_slots(lang, bool(first_steps), bool(principle_items), decisions_counted),
     ]
     return "\n".join(lines)
+
+
+def _ack_slots(lang: str, first_steps: bool, principles_open: bool = False,
+               decisions_counted: bool = False) -> str:
+    """복명 칸. FIRST-STEPS 가 있으면 마지막 문단만 「그 블록을 같은 턴에 실행한다」로 바꾼다(R16-H2).
+
+    저장본에 열린 원칙 후보가 있으면 마지막 문단 앞에 사용자 확인 요청 문단을 더한다(R17). madi 대장
+    후보는 건수만 실리므로 이 요청을 부르지 않는다(R17-H2). 멈춤이 마지막인 것은 그대로다.
+    """
+    slots = messages.msg("resume_ack_slots", lang)
+    if decisions_counted:
+        # ④ 는 가운데 문단이라 끝 문단 갈아 끼우기를 못 쓴다 — ④ 에서 ⑤ 앞까지를 바꾼다(R16-H3 S4).
+        start = slots.find("④")
+        end = slots.find("⑤", start)
+        if start < 0 or end < 0 or slots.count("④") != 1:
+            raise ValueError("resume_ack_slots 에서 ④ 문단을 한 번에 찾지 못했다")
+        slots = slots[:start] + messages.msg("resume_ack_decisions_counted", lang) + slots[end:]
+    if not first_steps and not principles_open:
+        return slots
+    stop = messages.msg("resume_ack_stop", lang)
+    if not slots.endswith(stop):
+        raise ValueError("resume_ack_slots 가 resume_ack_stop 으로 끝나지 않는다")
+    return (slots[:-len(stop)]
+            + (messages.msg("resume_ack_principles", lang) + "\n\n" if principles_open else "")
+            + (messages.msg("resume_ack_stop_first_steps", lang) if first_steps else stop))
+
+
+#: madi 대장이 그리는 원칙 후보 화면(R17 reopen · madi R83j). 후보가 없으면 파일이 없다.
+_LEDGER_CANDIDATES = Path(".madi") / "ledger" / "principle-candidates.md"
+
+
+def _ledger_candidates(resolved: str, lang: str) -> str | None:
+    """프로젝트 madi 대장 원칙 후보의 건수와 경로 한 줄(R17-H2). 파일이 없거나 비면 `None`.
+
+    전문은 싣지 않는다 — 사용자와 원칙을 확인할 때 연다(D70). 건수는 제목 줄의 수와 항목 수가 같을
+    때만 적고, 아니면 경로만 싣는다. 도구는 madi 명령을 모른다(D71).
+    """
+    path = Path(resolved) / _LEDGER_CANDIDATES
+    if not path.is_file():
+        return None
+    rel = _rel(resolved, path)
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError) as exc:
+        return messages.msg("resume_ledger_candidates_unreadable", lang, path=rel,
+                            reason=f"{type(exc).__name__}: {exc}")
+    if not text.strip():
+        return None
+    title = re.search(r"(?m)^# 원칙 후보 ([0-9]+)건", text)
+    items = len(re.findall(r"(?m)^### ", text))
+    count = (messages.msg("resume_ledger_candidates_count", lang, count=items)
+             if title and int(title.group(1)) == items else "")
+    return messages.msg("resume_ledger_candidates", lang, count=count, path=rel)
+
+
+#: 토픽 폴더의 첫 단계 파일(R16-H2). 저장본 정규식(`detail._BODY_FILE_RE`)에 걸리지 않는 이름이다.
+_FIRST_STEPS = "FIRST-STEPS.md"
+
+
+def _first_steps(tdir: Path, resolved: str, lang: str) -> tuple[str, str] | None:
+    """토픽 폴더의 `FIRST-STEPS.md` — `(라벨, 원문)`, 못 읽으면 `("", 이유 한 줄)`, 없으면 `None`."""
+    path = tdir / _FIRST_STEPS
+    if not path.is_file():
+        return None
+    rel = _rel(resolved, path)
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        return ("", messages.msg("resume_first_steps_unreadable", lang, path=rel,
+                                 reason=f"{type(exc).__name__}: {exc}"))
+    if not text.strip():
+        return ("", messages.msg("resume_first_steps_unreadable", lang, path=rel,
+                                 reason=messages.msg("resume_first_steps_empty", lang)))
+    return (messages.msg("resume_source_first_steps", lang, path=rel), text)
 
 
 def _save_report(topic: str, status: str, project_name: str, detail_path: str,
@@ -750,6 +900,8 @@ def _chain_walk(root: str, include_archived: bool = False):
             bodies.append((topic, archived, path, front, body))
             prev = front.get("prev")
             target = prev if prev and prev != "null" else None
+    # `topology` 는 공개 명령 `decisions` 가 JSON 으로 그대로 낸다.
+    topology["incomplete_topics"] = sorted(topology["incomplete_topics"])
     return bodies, topology
 
 
@@ -781,7 +933,7 @@ def _decision_ledger_snapshot(root, include_archived: bool = False) -> dict:
                       if heading == "Incidents" else detail.parse_decisions)
             for parsed in parser(block):
                 item = {key: parsed[key]
-                        for key in ("id", "text", "owner", "relations")}
+                        for key in ("id", "text", "full_text", "owner", "relations")}
                 rows.append({"created": created, "topic": topic, "archived": archived,
                              "section": heading, "source": _rel(root, path), **item})
         # 재개용 표시 내용 — 체인은 최신순이므로 첫 등장이 최신판이다.
@@ -1285,6 +1437,80 @@ def _active_constraints_path(root: str) -> Path:
     return Path(root) / ".handoff" / _ACTIVE_CONSTRAINTS
 
 
+#: 선언 줄(R16-H3 T2) — 줄 전체가 `<!-- handoff:<이름> … -->` 인 줄. 이름에 콜론이 든 관리 표지
+#: (`handoff:session-rules:begin`)·일반 주석·다른 글 속에 인용된 선언은 선언 줄이 아니다.
+_DECL_LINE_RE = re.compile(r"^<!--\s*handoff:[a-z][a-z-]*\s[^\r\n]*-->\s*$")
+#: 낙서장 표지(T1). 선언 줄이어야 한다 — 글 속에 인용된 표지는 켜지 않는다.
+_SCRATCHPAD_DECL_RE = re.compile(r'^<!--\s*handoff:scratchpad\s+topics="([^"\r\n]*)"\s*-->\s*$')
+#: 안내 선언(T2)의 이름. 안내도 선언 줄이라 저장 언어가 바뀌어도 낙서로 읽히지 않는다.
+_SCRATCHPAD_NOTE_RE = re.compile(r"^<!--\s*handoff:scratchpad-note\s")
+_SCRATCHPAD_ARCHIVE = "scratchpad-archive"
+
+
+def _decl_lines(text: str) -> list[str]:
+    return [line.rstrip("\r") for line in (text or "").split("\n")
+            if _DECL_LINE_RE.match(line.rstrip("\r"))]
+
+
+def _scratchpad_topics(text: str | None) -> list[str] | None:
+    """켠 프로젝트면 표지의 토픽 목록, 표지가 없으면 `None`(R16-H3 T1). 표지가 여럿이면 합친다."""
+    found: list[str] | None = None
+    for line in _decl_lines(text or ""):
+        match = _SCRATCHPAD_DECL_RE.match(line)
+        if match:
+            found = (found or []) + [t for t in re.split(r"[\s,]+", match.group(1).strip()) if t]
+    return found
+
+
+def _scratchpad_scribbled(text: str) -> bool:
+    """빈 줄도 선언 줄도 아닌 줄이 하나라도 있나(T2 「낙서」)."""
+    return any(line.strip() and not _DECL_LINE_RE.match(line.rstrip("\r"))
+               for line in (text or "").split("\n"))
+
+
+def _scratchpad_fresh(text: str, lang: str) -> str:
+    """비운 뒤의 새 낙서장 — 안내 선언 하나 + 원래 선언 줄(원래 순서, 옛 안내는 뺀다)."""
+    kept = [line for line in _decl_lines(text) if not _SCRATCHPAD_NOTE_RE.match(line)]
+    return "\n".join([messages.msg("scratchpad_note_line", lang), *kept]) + "\n"
+
+
+def _scratchpad_archive_path(root: str, now, writer_session) -> Path:
+    """`.handoff/scratchpad-archive/ACTIVE-CONSTRAINTS-<시각>-<세션>.md`(T4)."""
+    raw = "" if writer_session in (None, "null") else str(writer_session)
+    session = re.sub(r"[^A-Za-z0-9-]", "", raw[:8]) or "unknown"
+    return (Path(root) / ".handoff" / _SCRATCHPAD_ARCHIVE
+            / f"ACTIVE-CONSTRAINTS-{now.strftime('%Y-%m-%d-%H%M%S')}-{session}.md")
+
+
+def _rotate_scratchpad(path: Path, archive: Path, lang: str) -> tuple[str | None, list[str]]:
+    """보관 먼저, 그다음 새 파일(T5). 보관에는 **쓰는 시점의 원문**을 옮긴다. 지우지 않는다.
+
+    `(보관 경로 또는 None, 경고)`. 보관이 실패하면 원본을 건드리지 않는다.
+    """
+    try:
+        raw = path.read_bytes()
+        archive.parent.mkdir(parents=True, exist_ok=True)
+        with open(archive, "xb") as handle:   # 덮지 않는다 — 있으면 FileExistsError.
+            handle.write(raw)
+    except (OSError, UnicodeError) as exc:
+        return None, [messages.msg("warn_scratchpad_archive_failed", lang,
+                                   reason=f"{type(exc).__name__}: {exc}")]
+    try:
+        atomicio.atomic_write_text(str(path), _scratchpad_fresh(raw.decode("utf-8"), lang))
+    except (OSError, UnicodeError) as exc:
+        return str(archive), [messages.msg("warn_scratchpad_reset_failed", lang,
+                                           reason=f"{type(exc).__name__}: {exc}")]
+    return str(archive), []
+
+
+def _read_constraints(root: str) -> str | None:
+    """`ACTIVE-CONSTRAINTS.md` 원문. 없거나 못 읽으면 `None` — 낙서장 판정은 그때 꺼진 것으로 본다."""
+    try:
+        return _active_constraints_path(root).read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return None
+
+
 def _active_constraints_skeleton(project_name: str, lang: str) -> str:
     """프로젝트 전역 제약의 단일 append-only 목록 골격."""
     return messages.msg("active_constraints_skeleton", lang, project_name=project_name)
@@ -1299,11 +1525,14 @@ def _ensure_active_constraints(root: str, project_name: str, lang: str) -> Path:
 
 
 def _active_constraint_entries(entries: object, body: str) -> tuple[list[dict], bool]:
-    """기존 handoff 산출물을 전역 제약으로 **명시적으로** 승격한 항목만 받는다.
+    """기존 handoff 산출물을 현행 제약으로 **명시적으로** 승격한 항목만 받는다.
 
     ``text``와 ``source``는 이미 조립된 본문에 실제로 있어야 한다. CLI는 제약 문장을
     새로 만들거나 Incident/RETRIES를 자동 승격하지 않는다. ``source``는 기존 UID/ID이고
     append 중복 방지에만 쓴다.
+
+    ``scope`` 는 기본이 **등재한 토픽**이다(R14-H1 S1). 사용자가 프로젝트 전역으로 지정한
+    항목만 ``"global"`` 로 온다. 그 밖의 값은 지어낸 범위라 목록 전체를 거부한다.
     """
     if entries is None:
         return [], True
@@ -1318,16 +1547,39 @@ def _active_constraint_entries(entries: object, body: str) -> tuple[list[dict], 
         document = detail.sanitize_line(entry.get("document")).replace("`", "")
         if not text or not source or text not in body or source not in body:
             return [], False
-        out.append({"text": text, "source": source, "document": document})
+        scope = entry.get("scope")
+        if scope in (None, "", "topic"):
+            scope = "topic"
+        elif scope != "global":
+            return [], False
+        out.append({"text": text, "source": source, "document": document, "scope": scope})
     return out, True
 
 
+#: 등재 항목의 범위 표식(R14-H1 S1). 저장이 `출처:` 줄에 붙이고 재개가 읽는다.
+#: 표식이 없는 줄은 이 표식 전에 등재된 항목이다 — 그때의 계약은 「사용자가 전역 제약에
+#: 추가하라고 명시한 경우에만」 등재였으므로 **전역**으로 읽는다. 숨기면 사용자가 건 제약이
+#: 다른 토픽 재개에서 조용히 사라진다.
+_SOURCE_LINE_RE = re.compile(r"^  - 출처: `([^`\r\n]*)`")
+_SCOPE_TOPIC_RE = re.compile(r" · 범위: 토픽 `([^`\r\n]+)`")
+#: 출처 줄의 저장본 포인터(`.handoff/<토픽>/<파일>`)에서 등재한 토픽을 읽는다.
+_ORIGIN_TOPIC_RE = re.compile(r"^  - 출처: `[^`\r\n]*` · `\.handoff/([^/`\r\n]+)/")
+
+
+def _entry_scope_key(source_line: str) -> str:
+    """`출처:` 줄의 범위 열쇠 — ``topic:<토픽>`` 또는 ``global``."""
+    match = _SCOPE_TOPIC_RE.search(source_line)
+    return f"topic:{match.group(1)}" if match else "global"
+
+
 def _append_active_constraints(path: Path, entries: list[dict],
-                               handoff_pointer: str) -> bool:
+                               handoff_pointer: str, topic: str) -> bool:
     """단일 Markdown 목록 끝에만 기존 handoff 원문을 append한다.
 
-    기존 파일의 문장·주석·개행을 다시 렌더하거나 해석하지 않는다. 같은 source 표식은
-    같은 저장을 다시 append하지 않게 하는 좁은 기계 경계다.
+    기존 파일의 문장·주석·개행을 다시 렌더하거나 해석하지 않는다. 같은 토픽에서 등재한 같은
+    source·같은 범위는 같은 저장을 다시 append하지 않게 하는 좁은 기계 경계다. **등재 토픽과
+    범위를 열쇠에 넣는다** — UID 는 세션 지역 번호라 다른 토픽의 `U0001` 과 겹치고, source
+    만으로 막으면 다른 토픽이 지정한 항목(전역 포함)이 등재되지 않는다(R14-H1 S1).
     """
     if not entries:
         return True
@@ -1337,13 +1589,24 @@ def _append_active_constraints(path: Path, entries: list[dict],
     except (OSError, UnicodeError):
         return False
     additions: list[str] = []
-    seen_sources: set[str] = set()
+    topic_mark = topic.replace("`", "")
+    seen = set()
+    for line in existing.splitlines():
+        match = _SOURCE_LINE_RE.match(line)
+        if match:
+            origin = _ORIGIN_TOPIC_RE.match(line)
+            seen.add((match.group(1), _entry_scope_key(line),
+                      origin.group(1).replace("`", "") if origin else None))
     for entry in entries:
-        source_marker = f"  - 출처: `{entry['source']}`"
-        if source_marker in existing or entry["source"] in seen_sources:
+        global_scope = entry.get("scope") == "global"
+        key = (entry["source"], "global" if global_scope else f"topic:{topic_mark}",
+               topic_mark)
+        if key in seen:
             continue
-        seen_sources.add(entry["source"])
-        line = f"- {entry['text']}\n{source_marker} · `{handoff_pointer}`"
+        seen.add(key)
+        scope_mark = "범위: 전역" if global_scope else f"범위: 토픽 `{topic_mark}`"
+        line = (f"- {entry['text']}\n  - 출처: `{entry['source']}` · `{handoff_pointer}`"
+                f" · {scope_mark}")
         if entry["document"]:
             line += f" · 문서: `{entry['document']}`"
         additions.append(line)
@@ -1522,7 +1785,10 @@ def cmd_save(payload: dict, cwd: str, global_root: str | None = None) -> dict:
     # **어댑터가 넘긴 산문을 그대로 싣지 않는다.** 이 절은 항상 구조화 입력에서 렌더한다 —
     # `sections.standing` 에 마크다운을 직접 넣어 출처 검사(`standing_source_missing`)와
     # 대장 대조를 통째로 우회하고 resume 까지 주입되던 경로를 막는다(외부 리뷰 재현).
-    standing_parts = carried + ([detail.render_decisions(standing_rows, quotes_all, lang)]
+    # 새로 렌더하는 규율은 출처마다 원문 경계를 남긴다(R14-H1 S6 — 재개가 같은 발화를 그
+    # 경계로만 가른다). 승계 항목은 직전 본문의 글 그대로다 — 옛 본문을 소급해 고치지 않는다.
+    standing_parts = carried + ([detail.render_decisions(standing_rows, quotes_all, lang,
+                                                         bounded=True)]
                                 if standing_rows else [])
     sections["standing"] = "\n".join(standing_parts)
     if manifest:
@@ -1556,6 +1822,8 @@ def cmd_save(payload: dict, cwd: str, global_root: str | None = None) -> dict:
                                           else "exact_source_not_human"),
                                  "uid": "exact_next_step", "found": uid})
             continue
+        # 출처마다 원문 경계를 남긴다(R14-H1 S6) — 상시 규율과 같은 표식이다.
+        quote_lines.append(detail.QUOTE_MARK.format(uid=uid))
         quote_lines += [f"> {line}".rstrip() for line in quotes_all[uid].splitlines()]
     if quote_lines:
         sections["exact_next_step"] = (
@@ -1582,6 +1850,23 @@ def cmd_save(payload: dict, cwd: str, global_root: str | None = None) -> dict:
         dec_problems += _check_decision_ledger_link(
             [{"source": next_src}], ledger, section="Exact Next Step",
             code="next_step_ledger_mismatch", shared=linked)
+
+    # ── 원칙 후보(R17): 고르는 것은 모델, 원문·앞말·번호·승계는 CLI ──
+    carried = principles.read_open(tdir, prev)
+    sections["principles"], meta["principle_seq"], principle_problems = principles.build(
+        payload, manifest, carried, created_iso[:10], lang)
+    dec_problems += principle_problems
+    # 직전 저장본을 못 읽은 저장은 다른 위반처럼 거부되고 강등 저장으로 지나간다 — 후보 때문에 세션
+    # 맥락을 잃지 않는다. 못 읽은 파일은 frontmatter 로 넘겨 다음 저장이 되살린다(리뷰 1 F1).
+    meta["principle_unread"] = carried.starts
+    if prev in carried.unread:
+        dec_problems.append({"code": "principle_carry_failed", "uid": prev,
+                             "found": f"열린 후보를 이어 싣지 못했다 — {carried.unread[prev]}"})
+    warnings.extend(messages.msg("principle_unread", lang, path=path, reason=reason)
+                    for path, reason in carried.unread.items())
+    # 안 넘긴 저장을 거부하지 않는다 — 설치된 옛 어댑터의 저장이 전부 막힌다. 소리만 낸다.
+    if human_uids and payload.get("principle_candidates") is None:
+        warnings.append(messages.msg("warn_principles_unjudged", lang))
 
     schema_problems = _check_ledger(manifest, ledger, sections) if manifest else []
     schema_problems += dec_problems
@@ -1635,6 +1920,29 @@ def cmd_save(payload: dict, cwd: str, global_root: str | None = None) -> dict:
             for p in schema_problems)
         warnings.append(messages.msg("warn_schema_demoted", lang,
                                      count=len(schema_problems)))
+
+    # 낙서장(R16-H3 T3·T4) — **쓰기 전에** 판정한다. 켠 토픽에 낙서가 있으면 ack 없이는 아무
+    # 파일도 쓰지 않고 알림만 돌려주고, 보관 이름이 이미 있으면 덮지 않고 실패한다.
+    constraints_raw = _read_constraints(root)
+    scratch_topics = _scratchpad_topics(constraints_raw)
+    scratch_archive = None
+    if (scratch_topics is not None and topic in scratch_topics
+            and _scratchpad_scribbled(constraints_raw or "")):
+        scratch_archive = _scratchpad_archive_path(root, now, meta.get("writer_session"))
+        rel_archive = _rel(root, scratch_archive)
+        if scratch_archive.exists():
+            out = _result("save", root, name, project_id,
+                          warnings + [messages.msg("warn_scratchpad_archive_exists", lang,
+                                                   path=rel_archive)],
+                          {"saved": False, "scratchpad_archive_exists": rel_archive})
+            out["ok"] = False
+            return out
+        if payload.get("scratchpad_ack") is not True:
+            notice = messages.msg("scratchpad_notice", lang, path=rel_archive)
+            out = _result("save", root, name, project_id, warnings + [notice],
+                          {"saved": False, "scratchpad_notice": notice})
+            out["ok"] = False
+            return out
 
     # 세션 값이 있었는데 읽은 전사가 하나도 없으면 대장이 **없는** 것이다 — 델타 구간에 새
     # 발화가 0건인 대장과 다르다. 둘을 같은 문구로 두면 재개가 정상 저장까지 불완전으로
@@ -1692,11 +2000,27 @@ def cmd_save(payload: dict, cwd: str, global_root: str | None = None) -> dict:
     # 프로젝트 전역 제약 문서는 이 저장이 LATEST 경쟁에서 이긴 뒤에만 만진다. 없으면
     # 단일 목록 골격을 만들고, 명시적으로 지정된 **기존 본문 산출물**만 끝에 복사한다.
     constraints_path = _ensure_active_constraints(root, name, lang)
-    constraint_entries, entries_valid = _active_constraint_entries(
-        payload.get("active_constraint_entries"), body)
-    if not entries_valid or not _append_active_constraints(
-            constraints_path, constraint_entries, _rel(root, detail_path)):
-        warnings.append(messages.msg("warn_active_constraints_append_failed", lang))
+    scratchpad_info: dict | None = None
+    if scratch_topics is not None:
+        # 낙서장을 켠 프로젝트(R16-H3 T5·T6·T7): 비우기는 켠 토픽만, 등재·생성본은 프로젝트 전체에서 끈다.
+        if scratch_archive is not None:
+            archived, rotate_warnings = _rotate_scratchpad(constraints_path, scratch_archive, lang)
+            warnings.extend(rotate_warnings)
+            scratchpad_info = {"archived": _rel(root, Path(archived)) if archived else None}
+        if payload.get("active_constraint_entries"):
+            warnings.append(messages.msg("warn_scratchpad_no_entries", lang))
+    else:
+        constraint_entries, entries_valid = _active_constraint_entries(
+            payload.get("active_constraint_entries"), body)
+        if not entries_valid or not _append_active_constraints(
+                constraints_path, constraint_entries, _rel(root, detail_path), topic):
+            warnings.append(messages.msg("warn_active_constraints_append_failed", lang))
+        # 「모든 세션」 규칙의 생성본(CLAUDE.md·AGENTS.md)을 정본에 맞춘다(R14-H1 S5). 표시가
+        # 없고 생성 절도 없는 프로젝트에서는 아무것도 쓰지 않는다. 실패해도 저장은 남는다.
+        try:
+            _sync_session_rules(root)
+        except (OSError, UnicodeError):
+            warnings.append(messages.msg("warn_session_rules_failed", lang))
 
     # 글로벌 CURRENT.md — 분리 실패 경계: 실패해도 상세는 보존 (test 25).
     global_info: dict = {"written": False, "skipped_reason": None}
@@ -1721,6 +2045,8 @@ def cmd_save(payload: dict, cwd: str, global_root: str | None = None) -> dict:
     report = _save_report(topic, status_val, name, _rel(root, detail_path), resume_prompt,
                           warnings, lang)
     return _result("save", root, name, project_id, warnings, {
+        # 낙서장을 켠 토픽의 보관 결과만 싣는다 — 켜지 않은 프로젝트의 결과는 키까지 그대로다.
+        **({"scratchpad": scratchpad_info} if scratchpad_info is not None else {}),
         "topic": topic,
         "status": status_val,
         "summary": summary,
@@ -1856,6 +2182,9 @@ def cmd_find(cwd: str, keyword: str, root: str | None = None,
 
     for base in bases:
         for path in base.rglob("*.md"):
+            # 낙서장 보관 파일은 정본이 아니다(R16-H3 T9).
+            if _SCRATCHPAD_ARCHIVE in path.relative_to(base).parts[:1]:
+                continue
             try:
                 text = path.read_text(encoding="utf-8")
             except (OSError, UnicodeError):
@@ -2028,6 +2357,12 @@ def cmd_utterances(cwd: str, session_id: str | None, root: str | None = None,
     # 두 판독 사이 파일 상태가 바뀌면 같은 U-ID 가 서로 다른 발화를 가리켰다. 한 명령의
     # 대장·꼬리·요약 집합은 반드시 이 한 스냅샷에서 함께 나온다.
     recap_span = detail.recap_span(manifest_rows, reading["tail"])
+    open_principles = []
+    if topic:
+        tdir = detail.topic_dir(resolved, topics.normalize_topic(topic))
+        open_principles = [
+            {"id": pid, "principle": text.splitlines()[-1].strip()}
+            for pid, text in principles.read_open(tdir, detail.read_latest_target(tdir)).items]
     # 이음매가 끊겼으면 **소리 낸다.** 이 자리를 조용히 두면 부분 커버리지가 전수로
     # 보고되고, 그것이 이 대장 전체를 무의미하게 만든다.
     # 사유가 달라도 결론은 하나다 — 앞 구간이 이 대장에 없다. 다만 **무엇을 해야
@@ -2071,6 +2406,11 @@ def cmd_utterances(cwd: str, session_id: str | None, root: str | None = None,
         # `auto` 가 무엇으로 갈렸는지, 사용자가 못박았는지를 그대로 드러낸다.
         "scope": resolved_scope,
         "scope_forced": scope != "auto",
+        # 원칙 후보(R17) 안내를 대장과 함께 준다. 어댑터 설치본은 코어보다 늦게 바뀌므로, 저장마다
+        # 반드시 부르는 이 출력에 실어야 저장하는 세션에 닿는다. 열린 후보는 다음 저장에 CLI 가
+        # 이어 실으니 다시 넘기지 않게 보여 준다.
+        "principle_guide": messages.msg("principle_guide", lang),
+        "open_principle_candidates": open_principles,
         "utterances": rows,
         "count": len(rows),
         "user_count": len(user_rows),
@@ -2088,7 +2428,8 @@ def cmd_decisions(cwd: str, root: str | None = None, decision_id: str | None = N
     `INDEX 는 파생` 원칙과 같다.
 
     `decision_id` 를 주면 그 결정의 **일생**만 낸다 — 언제 정해졌고, 무엇을 가리켰고,
-    무엇이 그것을 뒤집었나.
+    무엇이 그것을 뒤집었나. 그 ID 자신의 행에는 `full_text`(인용·해석까지 항목 원문)가
+    붙는다(R16-H4). 그것을 가리키는 다른 결정은 머리줄만 내고, 전체 조회에는 붙이지 않는다.
 
     **중복 제거를 하지 않는다.** 한 세션을 여러 번 저장하면 같은 결정이 여러 본문에 나타나는데,
     합치려면 「같은 결정인가」를 판정해야 하고 그 판단이 끼는 순간 기준이 흔들린다.
@@ -2102,6 +2443,9 @@ def cmd_decisions(cwd: str, root: str | None = None, decision_id: str | None = N
         rows = [r for r in rows
                 if r["id"] == decision_id
                 or any(rel["target"] == decision_id for rel in r["relations"])]
+    for row in rows:
+        if row["id"] != decision_id:
+            del row["full_text"]
     return _result("decisions", resolved, name, repo.read_project_id(resolved), [],
                    {"items": rows, "count": len(rows), "decision_id": decision_id,
                     "include_archived": include_archived, "read_only": True,
@@ -2253,11 +2597,18 @@ def _body_contract_generation(front: dict) -> str:
     return "current" if str(front.get("body_contract")).strip() == "1" else "unsupported"
 
 
-def _live_changed_paths(root: str, git: dict) -> list[str]:
-    """`git status`가 보고한 경로 목록만 반환한다. 해시·fingerprint는 만들지 않는다."""
+def _live_changed_paths(root: str, git: dict) -> list[str] | None:
+    """`git status`가 보고한 경로 목록만 반환한다. 해시·fingerprint는 만들지 않는다.
+
+    **알 수 없으면 `None` 이다**(Git 이 아님·`git status` 실패, R14-H1 S4). 빈 목록은
+    확인된 0건만 뜻한다. JSON `live_changed_paths` 는 계약대로 빈 배열로 낸다(§4-b).
+    """
     if not git["is_git"]:
-        return []
-    raw = repo.run_git(root, "status", "--porcelain=v1", "-z").stdout
+        return None
+    proc = repo.run_git(root, "status", "--porcelain=v1", "-z")
+    if proc.returncode != 0:
+        return None
+    raw = proc.stdout
     parts = raw.split("\0")
     paths: list[str] = []
     i = 0
@@ -2297,8 +2648,380 @@ def _live_relation(front: dict, git: dict) -> str:
 
 
 def _constraint_paths(constraints: str) -> list[str]:
-    """CLI가 append한 ``문서: `path``` 표식만 읽기 목록으로 올린다."""
+    """CLI가 append한 ``문서: `path``` 표식만 읽기 목록으로 올린다.
+
+    재개는 **범위로 거른 뒤의** 글을 넘긴다 — 다른 토픽 범위 항목의 문서는 여기 오지 않는다.
+    """
     return re.findall(r"(?m)^  - 출처: .*? · 문서: `([^`\r\n]+)`\s*$", constraints)
+
+
+#: 필독 선언(R16 S1). 프로젝트 `ACTIVE-CONSTRAINTS.md` 의 이 한 줄이 필독 목록이 든 대장을
+#: 가리킨다 — 목록 자체는 대장(마스터 대장)이 정본이고, 여기 사본을 두지 않는다.
+_MUST_READ_DECL = re.compile(
+    r'<!--\s*handoff:must-read\s+ledger="([^"\r\n]+)"\s+topics="([^"\r\n]*)"\s*-->')
+#: 대장 안 필독 구간의 표지 두 줄.
+_MUST_READ_BEGIN = "<!-- handoff:must-read -->"
+_MUST_READ_END = "<!-- /handoff:must-read -->"
+#: 필독 경로의 주 자리표시(R16-H1). 선언된 필독 구간에 실제로 쓰이는 것은 이것 하나다.
+_MUST_READ_ISO_WEEK = "<ISO 주>"
+
+
+def _must_read_parts(constraints: str, topic: str, root: str,
+                     lang: str) -> list[tuple[str, str, bool]]:
+    """재개 때 원본에서 읽은 필독 — `(라벨, 글, 전문인가)` 목록. 선언이 없거나 토픽이 대상이 아니면 빈 목록.
+
+    셋째 값은 대장 구간이 아니라 그 구간이 가리키는 문서를 원본에서 읽어 실은 부품이다(R16-H3 S1).
+
+    통솔 판별을 작업 식별자로 하지 않는다 — 전체 통솔 재개의 작업 식별자는 `미상` 이다(R16 §4-c).
+    읽지 못한 것은 조용히 빼지 않고 경로와 이유를 한 줄로 남긴다(A2). 라벨이 빈 항목이 그 줄이다.
+    """
+    decl = _MUST_READ_DECL.search(constraints or "")
+    if not decl or topic not in re.split(r"[\s,]+", decl.group(2).strip()):
+        return []
+
+    def path_of(raw: str) -> Path:
+        p = Path(raw)
+        return p if p.is_absolute() else Path(root) / raw
+
+    def unreadable(raw: str, reason: str) -> tuple[str, str, bool]:
+        return ("", messages.msg("resume_must_read_unreadable", lang, path=raw, reason=reason),
+                False)
+
+    def read(raw: str) -> tuple[str | None, str]:
+        try:
+            return path_of(raw).read_text(encoding="utf-8"), ""
+        except FileNotFoundError:
+            return None, messages.msg("resume_must_read_missing", lang)
+        except (OSError, UnicodeDecodeError) as exc:
+            return None, f"{type(exc).__name__}: {exc}"
+
+    ledger = decl.group(1)
+    text, reason = read(ledger)
+    if text is None:
+        return [unreadable(ledger, reason)]
+    start = text.find(_MUST_READ_BEGIN)
+    end = text.find(_MUST_READ_END, start + len(_MUST_READ_BEGIN)) if start >= 0 else -1
+    if start < 0 or end < 0:
+        return [unreadable(ledger, messages.msg("resume_must_read_no_marker", lang))]
+    region = text[start + len(_MUST_READ_BEGIN):end].strip()
+    parts = [(messages.msg("resume_source_must_read_region", lang, path=ledger), region, False)]
+    # `<ISO 주>` 는 재개 시점 현지 ISO 주(`2026-W50`)로 푼다(R16-H1) — 주마다 파일이 바뀌는 대장.
+    iso = repo.now_local().isocalendar()
+    week = f"{iso[0]}-W{iso[1]:02d}"
+    for raw in dict.fromkeys(p.replace(_MUST_READ_ISO_WEEK, week)
+                             for p in re.findall(r"`([^`\r\n]+\.md)`", region)):
+        doc, reason = read(raw)
+        parts.append(unreadable(raw, reason) if doc is None else
+                     (messages.msg("resume_source_must_read_doc", lang, path=raw), doc, True))
+    return parts
+
+
+#: 관리지침 규칙의 대상 표시(R14-H1 S5). 표시는 정본 소유자가 단다 — CLI 는 읽기만 한다.
+#: 표시 없는 항목은 분류를 모르므로 **어느 재개에서도 빼지 않는다.**
+_RULE_TAGS = (("[통솔 전용]", "chair"), ("[chair only]", "chair"),
+              ("[모든 세션]", "all"), ("[all sessions]", "all"))
+
+#: 「모든 세션」 규칙이 실리는 시작 컨텍스트 — Claude Code 는 `CLAUDE.md`, Codex 는 `AGENTS.md`.
+_SESSION_RULE_FILES = ("CLAUDE.md", "AGENTS.md")
+_RULES_BEGIN = "<!-- handoff:session-rules:begin -->"
+_RULES_END = "<!-- handoff:session-rules:end -->"
+
+
+def _rule_tag(line: str) -> str | None:
+    for tag, kind in _RULE_TAGS:
+        if line.startswith(f"- {tag} "):
+            return kind
+    return None
+
+
+def _text_units(text: str) -> list[list[str]]:
+    """줄을 단위로 묶는다 — 목록 항목은 들여쓴 뒤따름 줄과 한 단위, 나머지는 한 줄씩.
+
+    줄바꿈으로 다시 이으면 원문과 바이트까지 같다(줄끝 CR 도 줄에 남는다).
+    """
+    units: list[list[str]] = []
+    for line in text.split("\n"):
+        if (units and units[-1][0].startswith("- ") and line[:1] in (" ", "\t")
+                and line.strip()):
+            units[-1].append(line)
+        else:
+            units.append([line])
+    return units
+
+
+def _unit_text(unit: list[str]) -> str:
+    return "\n".join(line.rstrip("\r") for line in unit)
+
+
+def _constraint_sections(text: str) -> list[list[list[str]]]:
+    """단위를 절로 묶는다 — `## ` 머리에서 다음 머리나 `---` 줄(포함)까지. 머리 앞은 첫 절."""
+    sections: list[list[list[str]]] = [[]]
+    for unit in _text_units(text):
+        line = unit[0].rstrip("\r")
+        if line.startswith("## ") and sections[-1]:
+            sections.append([])
+        sections[-1].append(unit)
+        if line.strip() == "---" and len(sections[-1]) > 1 \
+                and sections[-1][0][0].startswith("## "):
+            sections.append([])
+    return sections
+
+
+#: 관리지침 §0 절의 머리. 생성본의 원천은 이 절 안의 규칙뿐이다(R14-H1 S5 · RG1-F3).
+_SECTION0_HEADING = "## 0."
+
+
+def _tagged_rule_units(units: list[list[str]]) -> list[str]:
+    return [_unit_text(unit) for unit in units if _rule_tag(unit[0]) == "all"]
+
+
+def session_rule_units(constraints: str) -> list[str]:
+    """정본 **§0 절 안에서** 「모든 세션」 표시가 달린 규칙을 나온 순서대로(줄끝 CR 은 뗀다).
+
+    §0 밖(임시 규율·등재 항목 — 토픽 범위든 전역이든)의 줄은 표시 문자열을 품어도 고르지
+    않는다. 등재 항목은 그 범위의 재개 지시에만 실려야 하고, 생성본은 범위를 모른다.
+    """
+    return [rule for section in _constraint_sections(constraints)
+            if section and section[0][0].rstrip("\r").startswith(_SECTION0_HEADING)
+            for rule in _tagged_rule_units(section)]
+
+
+def _managed_block(text: str) -> str | None:
+    start = text.find(_RULES_BEGIN)
+    end = text.find(_RULES_END, start + 1) if start != -1 else -1
+    if start == -1 or end == -1:
+        return None
+    return text[start + len(_RULES_BEGIN):end]
+
+
+def managed_rule_units(text: str) -> list[str]:
+    """생성본 파일의 관리 절에 든 「모든 세션」 규칙. 관리 절이 없으면 빈 목록."""
+    block = _managed_block(text)
+    return _tagged_rule_units(_text_units(block)) if block is not None else []
+
+
+def render_session_rules_file(existing: str | None, units: list[str]) -> str:
+    """생성본 파일 전체. 관리 절만 다시 만들고 그 밖의 글은 그대로 둔다.
+
+    머리 문구의 언어는 정본 표시의 언어를 따른다 — 저장 언어를 따르면 저장하는 세션마다
+    생성본이 바뀐다.
+    """
+    lang = "en" if units and all(u.startswith("- [all sessions]") for u in units) else "ko"
+    block = "\n".join([_RULES_BEGIN, messages.msg("session_rules_header", lang), "",
+                       *units, _RULES_END])
+    if not existing:
+        return block + "\n"
+    current_block = _managed_block(existing)
+    if current_block is not None:
+        start = existing.find(_RULES_BEGIN)
+        end = start + len(_RULES_BEGIN) + len(current_block) + len(_RULES_END)
+        return existing[:start] + block + existing[end:]
+    return existing.rstrip("\n") + "\n\n" + block + "\n"
+
+
+def _sync_session_rules(root: str) -> list[str]:
+    """정본 §0 의 「모든 세션」 규칙으로 생성본을 맞춘다. 바뀐 파일 이름만 돌려준다.
+
+    §0 에 표시가 하나도 없고 관리 절도 없는 파일은 만들지 않는다 — 표시를 다는 것이 이 기능을
+    켜는 일이다. 줄끝은 기존 파일의 것을 따른다.
+    """
+    path = _active_constraints_path(root)
+    if not path.exists():
+        return []
+    text = path.read_bytes().decode("utf-8")
+    # 낙서장을 켠 프로젝트에서는 이 파일이 「모든 세션」 규칙의 정본이 될 수 없다 — 비워진 뒤
+    # 돌리면 관리 절이 빈 목록으로 덮인다(R16-H3 T7). 생성본은 그대로 둔다.
+    if _scratchpad_topics(text) is not None:
+        return []
+    units = session_rule_units(text)
+    written: list[str] = []
+    for name in _SESSION_RULE_FILES:
+        target = Path(root) / name
+        raw = target.read_bytes().decode("utf-8") if target.exists() else None
+        crlf = raw is not None and "\r\n" in raw
+        existing = raw.replace("\r\n", "\n") if raw is not None else None
+        if not units and (existing is None or _managed_block(existing) is None):
+            continue
+        updated = render_session_rules_file(existing, units)
+        if updated == existing:
+            continue
+        atomicio.atomic_write_bytes(
+            str(target), (updated.replace("\n", "\r\n") if crlf else updated).encode("utf-8"))
+        written.append(name)
+    return written
+
+
+def cmd_session_rules(cwd: str, root: str | None = None) -> dict:
+    """생성본(CLAUDE.md·AGENTS.md)을 정본에 맞춘다. 저장도 같은 함수를 부른다."""
+    resolved = repo.resolve_root(cwd, root)
+    skipped = _scratchpad_topics(_read_constraints(resolved)) is not None
+    return _result("session-rules", resolved, repo.project_name(resolved),
+                   repo.read_project_id(resolved), [],
+                   {"written": _sync_session_rules(resolved),
+                    **({"skipped": "scratchpad"} if skipped else {})})
+
+
+def _loaded_session_rules(root: str) -> set[str]:
+    """두 시작 컨텍스트 파일 **모두**의 관리 절에 든 「모든 세션」 규칙.
+
+    한쪽에만 있으면 다른 호스트의 세션에는 실리지 않으므로 재개 지시에서 빼지 않는다.
+    """
+    loaded: set[str] | None = None
+    for name in _SESSION_RULE_FILES:
+        target = Path(root) / name
+        try:
+            units = set(managed_rule_units(target.read_bytes().decode("utf-8")))
+        except (OSError, UnicodeError):
+            units = set()
+        loaded = units if loaded is None else loaded & units
+    return loaded or set()
+
+
+def _constraints_for_resume(text: str, topic: str, chair: bool, loaded: set[str]) -> str:
+    """ACTIVE-CONSTRAINTS.md 에서 이 재개에 해당하는 것만 남긴다(R14-H1 S1·S5).
+
+    - 다른 토픽 범위로 등재된 항목(「범위: 토픽 X」 표식)은 뺀다.
+    - `[통솔 전용]` 규칙은 작업 식별자가 `chair` 인 재개에만 남긴다.
+    - `[모든 세션]` 규칙은 시작 컨텍스트 파일 둘 다에 이미 있으면 뺀다 — 한 세션의
+      시작 컨텍스트에 같은 규칙이 두 번 실리지 않게.
+    - 표시 규칙을 빼서 목록 항목이 하나도 안 남은 절은 머리째 뺀다.
+
+    뺄 것이 없으면 원문과 바이트까지 같다. 규칙 문장은 고치지 않는다.
+    """
+    topic_key = f"topic:{topic.replace('`', '')}"
+
+    def drop(unit: list[str]) -> bool:
+        if unit[0].startswith("- "):
+            for line in unit[1:]:
+                if _SOURCE_LINE_RE.match(line):
+                    key = _entry_scope_key(line)
+                    if key != "global" and key != topic_key:
+                        return True
+        tag = _rule_tag(unit[0])
+        if tag == "chair":
+            return not chair
+        if tag == "all":
+            return _unit_text(unit) in loaded
+        return False
+
+    # 절 단위로 본다: `## ` 머리에서 다음 머리나 `---` 줄(포함)까지.
+    sections = _constraint_sections(text)
+
+    out: list[list[str]] = []
+    collapsing = False  # 방금 뺀 자리 뒤의 빈 줄이 앞 빈 줄과 겹치면 하나만 남긴다
+    for section in sections:
+        kept: list[list[str]] = []
+        removed_tagged = False
+        for unit in section:
+            if drop(unit):
+                removed_tagged = removed_tagged or _rule_tag(unit[0]) is not None
+                collapsing = True
+                continue
+            blank = not unit[0].strip()
+            last = kept[-1] if kept else (out[-1] if out else None)
+            if blank and collapsing and last is not None and not last[0].strip():
+                continue
+            if not blank:
+                collapsing = False
+            kept.append(unit)
+        is_heading = bool(section) and section[0][0].startswith("## ")
+        if removed_tagged and is_heading and not any(u[0].startswith("- ") for u in kept):
+            collapsing = True   # 머리째 뺀다 — 빈 §0 머리만 남지 않게
+            continue
+        out.extend(kept)
+    return "\n".join(line for unit in out for line in unit)
+
+
+def _quote_spans(lines: list[str], indent: str) -> tuple[list[tuple[str, list[str]]], int]:
+    """앞에서부터 출처 경계 줄(`detail.QUOTE_MARK`)로 나뉜 인용 조각과 읽은 줄 수.
+
+    첫 줄이 경계 줄이 아니면 조각이 없다(경계 없는 옛 본문). 조각 줄은 `indent` 를 뗀
+    `> …` 꼴로 낸다 — 규율(두 칸 들여씀)과 다음 행동(들여쓰지 않음)의 같은 원문이 같게 보인다.
+    """
+    spans: list[tuple[str, list[str]]] = []
+    i = 0
+    while i < len(lines):
+        uid = detail.quote_mark_uid(lines[i], indent)
+        if uid is not None:
+            spans.append((uid, []))
+        elif spans and lines[i].startswith(indent + ">"):
+            spans[-1][1].append(lines[i][len(indent):])
+        else:
+            break
+        i += 1
+    return spans, i
+
+
+def _authority_quotes(items: list[tuple[str, str]], exact_block: str,
+                      exact_uids: list[str], lang: str) -> tuple[list[str], str]:
+    """권한 블록에서 **같은 발화**(UID 와 원문이 둘 다 같은 것)의 원문을 한 번만 싣는다.
+
+    R14-H1 S6. 저장이 남긴 **출처 경계로만** 가른다 — 경계 없이 이어 붙인 글을 판독으로
+    가르지 않는다. 저장된 본문은 고치지 않고 재개 화면에서만 가린다(상시 규율은 항목별로
+    승계·폐기되므로 본문에 「위와 같다」를 굳히면 가리킨 항목이 죽을 때 원문이 사라진다).
+
+    - 다음 행동의 근거 원문은 **늘 그대로** 싣는다. 같은 발화를 인용한 규율이 그쪽을 가리킨다.
+    - 규율끼리는 먼저 나온 항목이 원문을 갖고 뒤 항목이 그 항목을 가리킨다.
+    - UID 가 같아도 원문이 다르면(승계 규율의 UID 충돌) 각자 제 원문을 가진다.
+    - 경계가 없는 항목·다음 행동(R14-H1 전에 저장된 본문과 그 승계 항목)은 글 그대로 싣고,
+      원문을 갖는 쪽도 가리키는 쪽도 되지 않는다 — R14-H1 전과 같은 출력이다.
+
+    반환은 (규율 항목 글들, 다음 행동 절 글)이다. 경계를 읽어 가른 항목·절에서는 경계 줄을
+    남기지 않는다. 경계가 어긋난 글(해석 줄 뒤의 경계 줄, 다음 행동 출처에 없는 UID 의 경계 —
+    CLI 는 이렇게 쓰지 않으므로 손으로 고친 본문)은 가르지 않고 경계 줄째 그대로 싣는다.
+    """
+    holders: dict[tuple[str, tuple[str, ...]], str | None] = {}
+    exact_lines = exact_block.split("\n")
+    start = len(exact_lines)
+    while start and (exact_lines[start - 1].startswith(">")
+                     or detail.quote_mark_uid(exact_lines[start - 1]) is not None):
+        start -= 1
+    exact_spans, read = _quote_spans(exact_lines[start:], "")
+    # 경계는 다음 행동의 출처(frontmatter `exact_source_uids`)가 있을 때만 믿는다 — 출처 없는
+    # 산문이 경계 꼴 줄을 품어도 원문을 갖는 자리가 되지 않는다.
+    if (exact_spans and start + read == len(exact_lines)
+            and all(uid in exact_uids for uid, _ in exact_spans)):
+        # 다음 행동 안에서도 같은 발화는 한 번이다 — 출처에 같은 UID 가 두 번 와도(RG1-F2).
+        quoted: list[str] = []
+        for uid, quote in exact_spans:
+            if (uid, tuple(quote)) not in holders:
+                holders[(uid, tuple(quote))] = None
+                quoted.extend(quote)
+        exact_text = "\n".join(exact_lines[:start] + quoted)
+    else:
+        exact_text = exact_block
+
+    out: list[str] = []
+    for item_id, text in items:
+        lines = text.split("\n")
+        spans, read = _quote_spans(lines[1:], "  ")
+        rest = lines[1 + read:]
+        if not spans or any(detail.quote_mark_uid(line, "  ") is not None for line in rest):
+            out.append(text)
+            continue
+        body: list[str] = []
+        for uid, quote in spans:
+            key = (uid, tuple(quote))
+            if key not in holders:
+                if item_id:
+                    holders[key] = item_id
+                body.extend(f"  {line}" for line in quote)
+                continue
+            holder = holders[key]
+            body.append(messages.msg("resume_quote_shared_exact", lang, uid=uid)
+                        if holder is None else
+                        messages.msg("resume_quote_shared_standing", lang, uid=uid,
+                                     holder=holder))
+        out.append("\n".join([lines[0], *body, *rest]))
+    return out, exact_text
+
+
+def _json_list(value) -> list[str]:
+    try:
+        parsed = json.loads(value) if isinstance(value, str) else value
+    except ValueError:
+        return []
+    return [str(v) for v in parsed] if isinstance(parsed, list) else []
 
 
 def cmd_resume(cwd: str, topic: str, root: str | None = None) -> dict:
@@ -2359,7 +3082,9 @@ def cmd_resume(cwd: str, topic: str, root: str | None = None) -> dict:
 
     format_generation = _body_contract_generation(front)
     live_relation = _live_relation(front, git)
-    live_changed_paths = _live_changed_paths(resolved, git)
+    live_paths = _live_changed_paths(resolved, git)
+    # JSON 계약은 바꾸지 않는다(§4-b) — 알 수 없음도 빈 배열이다. 화면만 가른다.
+    live_changed_paths = live_paths if live_paths is not None else []
     unknown_fields = (["exact_source_uids", "exact_target_paths", "current_scope",
                        "open_status", "blocker_release_evidence", "verification_as_of"]
                       if format_generation == "legacy" else [])
@@ -2384,8 +3109,14 @@ def cmd_resume(cwd: str, topic: str, root: str | None = None) -> dict:
                                           reasons=", ".join(trust_reasons)))
     if live_relation != "same":
         saved_git = f"{front.get('git_branch')} / {front.get('git_commit')}"
+        # 확인된 0건은 빈 목록을 「위 목록」으로 가리키지 않고, 알 수 없음은 0개로 단정하지
+        # 않는다(R14-H1 S4 · v0.5.5 리뷰 F1·F2).
+        paths_note = (messages.msg("resume_marker_paths_unknown", lang) if live_paths is None
+                      else messages.msg("resume_marker_paths_listed", lang,
+                                        count=len(live_paths)) if live_paths
+                      else messages.msg("resume_marker_paths_zero", lang))
         trust_markers.append(messages.msg("resume_code_moved_marker", lang,
-                                          relation=live_relation, count=len(live_changed_paths),
+                                          relation=live_relation, paths_note=paths_note,
                                           saved_git=saved_git))
 
     prev_chain = []
@@ -2398,19 +3129,44 @@ def cmd_resume(cwd: str, topic: str, root: str | None = None) -> dict:
         prev = pfront.get("prev")
         hops += 1
 
+    work_id = _front_value(front, "work_id") or ""
     constraints_path = _active_constraints_path(resolved)
     active_constraints = (constraints_path.read_text(encoding="utf-8")
                           if constraints_path.exists() else "")
-    standing_block = "" if _standing_demoted(front) else "\n".join(
-        text for _, text in _split_rendered_items(
-            detail.extract_section_block(body, "Standing Directives")))
+    # 선언은 범위로 거르기 **전** 글에서 읽는다 — 거르기는 항목 단위라 주석 줄의 운명을 정하지 않는다.
+    must_read_parts = _must_read_parts(active_constraints, topic, resolved, lang)
+    must_read = [(label, text) for label, text, _ in must_read_parts]
+    # 필독 원칙 문서가 실제로 실린 재개만 결정 목록·가리킴 규율을 줄인다(R16-H3 S1·S3·S4, A안).
+    principles_loaded = any(is_doc for _, _, is_doc in must_read_parts)
+    # 낙서장을 켠 프로젝트는 이 파일을 어느 토픽 재개에도 싣지 않는다(R16-H3 T8). 필독 선언은
+    # 위에서 이미 읽었다.
+    if _scratchpad_topics(active_constraints) is not None:
+        active_constraints = ""
+    if active_constraints:
+        active_constraints = _constraints_for_resume(
+            active_constraints, topic, work_id.strip() == "chair",
+            _loaded_session_rules(resolved))
+    standing_demoted = _standing_demoted(front)
+    standing_items, exact_block = _authority_quotes(
+        [] if standing_demoted else _split_rendered_items(
+            detail.extract_section_block(body, "Standing Directives")),
+        detail.extract_section_block(body, "Exact Next Step"),
+        _json_list(front.get("exact_source_uids")), lang)
+    if principles_loaded and not standing_demoted:
+        standing_items, pointers = _drop_standing_pointers(standing_items)
+        if pointers:
+            standing_items.append(messages.msg("resume_standing_pointers_omitted", lang,
+                                               count=pointers))
+    standing_block = "" if standing_demoted else "\n".join(standing_items)
     intent_block = detail.extract_section_block(body, "Intent And Purpose")
-    exact_block = detail.extract_section_block(body, "Exact Next Step")
     recap_block = detail.extract_section_block(body, "Session Recap")
-    dialogue_block = detail.extract_section_block(body, "Recent Dialogue")
+    # 꼬리 상한은 여기서만 적용한다 — 저장본 본문은 원문 그대로다(R14-H1 S2).
+    dialogue_block = detail.cap_dialogue_block(
+        detail.extract_section_block(body, "Recent Dialogue"), lang)
     verification_block = detail.extract_section_block(body, "Verification")
     # LATEST 본문만 보면 델타 저장에서 누적이 사라진다 — 체인을 거슬러 모은다.
-    decisions_block = _render_decisions(_decision_projection(resolved, topic), lang)
+    decisions_block = _render_decisions(_decision_projection(resolved, topic), lang,
+                                        counted=principles_loaded)
     open_block = detail.extract_section_block(body, "Open")
     blockers_block = detail.extract_section_block(body, "Blockers And Questions")
     saved_git = (f"{front.get('git_branch')} / {front.get('git_commit')} / "
@@ -2437,7 +3193,7 @@ def cmd_resume(cwd: str, topic: str, root: str | None = None) -> dict:
         "work_id": _front_value(front, "work_id"),
         "resume_directives": resume_directives(
             name, topic, lang, project_root=resolved,
-            work_id=_front_value(front, "work_id") or "",
+            work_id=work_id,
             standing_block=standing_block,
             active_constraints=active_constraints, intent_block=intent_block,
             exact_block=exact_block, recap_block=recap_block,
@@ -2445,8 +3201,12 @@ def cmd_resume(cwd: str, topic: str, root: str | None = None) -> dict:
             decisions_block=decisions_block, open_block=open_block,
             blockers_block=blockers_block,
             detail_path=_rel(resolved, body_path), saved_git=saved_git,
-            state_relation=live_relation, live_changed_paths=live_changed_paths,
-            trust_markers=trust_markers, constraint_paths=_constraint_paths(active_constraints)),
+            state_relation=live_relation, live_changed_paths=live_paths,
+            trust_markers=trust_markers, constraint_paths=_constraint_paths(active_constraints),
+            must_read=must_read, first_steps=_first_steps(tdir, resolved, lang),
+            principle_items=[text for _, text in principles.open_items(body)],
+            ledger_candidates=_ledger_candidates(resolved, lang),
+            decisions_counted=principles_loaded),
     })
 
 

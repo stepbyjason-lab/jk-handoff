@@ -16,6 +16,15 @@ Claude Code 의 `/handoff` 명령과 Codex 의 `$handoff` 스킬이 **같은 실
 세션 종료 시점의 **완료 / 미완료 / 막힌 지점 / 다음 한 행동 / 검증 상태**를 구조화해 저장하고,
 다음 세션(다른 머신이라도)이 핸드오프 하나만 보고 이어가게 한다.
 
+## 무엇을 할 수 있나
+
+- **이어 하기** — 새 세션에 프롬프트 하나만 붙여넣으면 앞 세션의 완료·미완료·결정·다음 행동을 이어받는다.
+- **꼭 읽을 문서를 같이 넘기기** — 프로젝트가 필독 문서를 정해 두면 재개할 때 그 내용이 함께 나온다.
+- **재개하자마자 할 일 정해 두기** — 토픽 폴더에 `FIRST-STEPS.md` 를 두면 새 세션이 이어받은 뒤 그 일부터 한다.
+- **원칙 후보 모으기** — 대화에서 나온 「앞으로 이렇게 하자」를 후보로 모아 두고, 다음 세션이 원칙으로 넣을지 묻는다.
+- **낙서장 비우기** — 세션이 쓰던 메모 파일을 저장할 때 보관함으로 옮기고 새로 시작한다.
+- **결정 다시 찾기** — 지난 결정과 접은 시도를 찾아보고, 결정 하나의 전문을 볼 수 있다. 끝난 결정은 재개할 때 다시 읽지 않는다.
+
 ## Quick Start
 
 ```bash
@@ -64,6 +73,7 @@ CLI 가 저장 후 아래 보고를 돌려준다(어댑터는 그대로 출력):
 직접 부르는 것도 같은 이유다 — 설치된 어댑터 버전과 무관해진다.
 
 **재개는 맥락 전달에서 끝난다.** 지시문의 복명을 채우면 거기서 멈추고 사용자 지시를 기다린다.
+`FIRST-STEPS.md` 가 있을 때만 그 일을 이어서 한다.
 세션 목록을 볼 수 있는 호스트에서는 복명 전에, 같은 작업 폴더에서 제목이 `[통솔]` 로 시작하는 다른
 세션(가장 최근에 활동한 하나)에 자기 존재를 먼저 알린다. 그런 세션이 없거나 목록을 볼 수 없으면 알리지 않고,
 그 결과를 복명 마지막 칸에 적는다.
@@ -136,7 +146,7 @@ python -m handoff_cli --cwd <cwd> list [--all]   # --all 로 archived 포함
 python -m handoff_cli --cwd <cwd> find --keyword <k> [--global-scope <root>...]
 python -m handoff_cli --cwd <cwd> resume --topic <t> [--directives-only]  # 재개 지시 평문만
 python -m handoff_cli --cwd <cwd> archive --topic <t>
-python -m handoff_cli --cwd <cwd> decisions [--id <ID>]    # 결정 색인 — 생사·관계·체인(읽기 전용)
+python -m handoff_cli --cwd <cwd> decisions [--id <ID>]    # 결정 색인 — 생사·관계·체인, `--id` 는 항목 전문까지(읽기 전용)
 python -m handoff_cli --cwd <cwd> negative       # 부정 색인 — 실패·폐기(읽기 전용)
 python -m handoff_cli --cwd <cwd> last-saved --session <id>  # 그 세션이 마지막으로 저장한 토픽·work_id
 python -m handoff_cli --cwd <cwd> reindex        # 기존 상세 정본에서 집계 인덱스 백필

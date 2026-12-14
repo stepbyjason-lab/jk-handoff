@@ -1,6 +1,6 @@
 """토픽 상세 본문 · LATEST.md · INDEX.md (프로젝트 정본).
 
-라이브 동작 보존(단계1 보존표): Body Template 14헤딩(절 11 + CLI 데이터 블록 3), detail frontmatter 15키
+라이브 동작 보존(단계1 보존표): Body Template 19헤딩(절 15 + CLI 데이터 블록 4), detail frontmatter 키
 (status 만 4-value 로 확장), 동시저장 보존, orphan 감지, INDEX 재생성 우선순위
 (status·summary·date precedence, archive suggested 무자동이동), LATEST 포인터
 표준/레거시 변형 독해.
@@ -219,7 +219,25 @@ def sanitize_frontmatter_value(value) -> str:
     return sanitize_line(value).replace(",", " ").replace(":", " ").strip()
 
 
-def render_decisions(entries: list, quotes: dict, lang: str = "ko") -> str:
+#: 권한 인용의 출처 경계(R14-H1 S6). 저장이 상시 규율·다음 행동의 근거 인용에서 **출처마다**
+#: 원문 줄 앞에 한 줄씩 남기고, 재개는 이 줄로만 같은 발화(UID 와 원문이 둘 다 같은 것)를
+#: 가른다. 경계 없이 이어 붙인 인용을 재개 시점에 판독으로 가르면 UID 충돌·앞줄 일치 같은
+#: 경우가 하나 닫힐 때마다 다음 경우가 남았다(저자게이트 1 `APPROACH_STOP`). 마크다운에서는
+#: 보이지 않는 주석이고, 재개 지시에는 실리지 않는다.
+QUOTE_MARK = "<!-- handoff:quote {uid} -->"
+_QUOTE_MARK_RE = re.compile(r"<!-- handoff:quote (.+) -->")
+
+
+def quote_mark_uid(line: str, indent: str = "") -> str | None:
+    """`indent` 들여쓰기의 출처 경계 줄이면 그 UID, 아니면 `None`."""
+    if not line.startswith(indent):
+        return None
+    match = _QUOTE_MARK_RE.fullmatch(line[len(indent):])
+    return match.group(1) if match else None
+
+
+def render_decisions(entries: list, quotes: dict, lang: str = "ko",
+                     bounded: bool = False) -> str:
     """결정을 **인용(권위) + 해석(비권위)** 으로 렌더한다.
 
     **모델은 인용문도 주체도 쓰지 않는다.** UID 만 가리키고, 인용은 CLI 가 대장 원문에서
@@ -228,6 +246,9 @@ def render_decisions(entries: list, quotes: dict, lang: str = "ko") -> str:
 
     거짓 해석을 막지는 못한다(의미는 기계가 못 본다). 대신 **바로 위 인용이 반박**하게 놓아
     읽는 순간 걸리게 한다 — 이 부류에서 그것이 정직한 최선이다.
+
+    `bounded` 는 상시 규율에만 켠다 — 출처마다 원문 앞에 경계 줄(`QUOTE_MARK`)을 남긴다
+    (R14-H1 S6). 결정 절은 권한 블록에 실리지 않으므로 형식을 바꾸지 않는다.
     """
     if not entries:
         return ""
@@ -250,11 +271,127 @@ def render_decisions(entries: list, quotes: dict, lang: str = "ko") -> str:
                 for r in rels) + ")"
         out.append(head)
         for uid in uids:
+            if bounded:
+                out.append("  " + QUOTE_MARK.format(uid=uid))
             for line in (quotes.get(uid) or "").splitlines() or [""]:
                 out.append(f"  > {line}".rstrip())
         interp = sanitize_line(e.get("interpretation"))
         out.append(f"  {messages.msg('decision_interp_prefix', lang)}{interp}")
     return "\n".join(out)
+
+
+#: 대화 꼬리 한 건의 상한(유니코드 코드포인트 수, R14-H1 §4-a 사용자 결정). **사용자 발화는
+#: 자르지 않는다** — 꼬리가 「직전 대화의 육성」이라 방향과 어조가 거기서 온다. 조수 응답과
+#: 다른 세션 메시지는 따로 둔다: 실측 2026-10-24 조수 16건 평균 1,332 B · 최대 3,200 B,
+#: 다른 세션 5건 434~4,454 B(`.handoff/r14h1-measure/`).
+#:
+#: **상한은 재개 지시를 그릴 때만 적용한다**(`cap_dialogue_block`). 저장본 본문에는 원문을
+#: 그대로 남긴다 — 저장할 때 자르면 그 기록이 영구히 빠진다(2026-11-16 사고).
+#:
+#: 조수 상한은 R16 에서 500 → 150 이다(통솔 판정, 사용자 대장 W49 U10). 재개에 필독 전문을
+#: 실으면서 나머지 맥락을 줄인 자리다. 조수 응답을 아예 빼지 않는 것은 꼬리 30건이 방향을
+#: 전하는 최소 건수라서다(D20) — 사용자의 짧은 답이 무엇에 대한 답인지 남긴다.
+DIALOGUE_ASSISTANT_LIMIT = 150
+DIALOGUE_PEER_LIMIT = 1500
+
+
+def _dialogue_label(row: dict, lang: str) -> str:
+    """꼬리 한 건의 라벨. 다른 세션 메시지는 `사용자` 로 찍지 않는다(S3)."""
+    if row.get("role") != "user":
+        return messages.msg("dialogue_assistant_label", lang)
+    if row.get("kind") == "peer":
+        sender = sanitize_line(row.get("sender"))
+        return (messages.msg("dialogue_peer_label", lang, sender=sender) if sender
+                else messages.msg("dialogue_peer_unknown_label", lang))
+    return messages.msg("dialogue_user_label", lang)
+
+
+def _dialogue_label_limit(line: str) -> int | None:
+    """저장본 꼬리의 라벨 줄(`**라벨**`)이 상한을 받는 건이면 그 상한, 아니면 `None`.
+
+    저장 언어와 재개 언어가 다를 수 있으므로 지원 언어 전부의 라벨과 대조한다. 사용자 라벨과
+    라벨이 아닌 줄은 `None` 이다. 다른 세션 메시지를 `사용자` 로 찍던 옛 본문(R14-H1 전)의
+    그 건은 사용자 발화와 가를 길이 없으므로 자르지 않는다 — 판독으로 추측하지 않는다.
+    """
+    match = re.fullmatch(r"\*\*(.+)\*\*", line)
+    if not match:
+        return None
+    label = match.group(1)
+    for lang in messages.SUPPORTED_LANGS:
+        if label == messages.msg("dialogue_assistant_label", lang):
+            return DIALOGUE_ASSISTANT_LIMIT
+        prefix = messages.msg("dialogue_peer_label", lang, sender="\0").split("\0", 1)[0]
+        if (label == messages.msg("dialogue_peer_unknown_label", lang)
+                or label.startswith(prefix)):
+            return DIALOGUE_PEER_LIMIT
+    return None
+
+
+def cap_dialogue_block(block: str, lang: str = "ko") -> str:
+    """재개 지시에 싣는 꼬리 — 조수 응답·다른 세션 메시지 한 건을 상한까지 자른다(R14-H1 S2).
+
+    저장본의 `Recent Dialogue` 절 글을 받아, 상한을 넘는 건만 상한까지 남기고 인용 밖 한 줄에
+    잘렸다는 사실과 원래 길이(저장본에 실린 원문의 코드포인트 수)를 적는다. 그 밖의 줄(절
+    머리 안내·사용자 발화·라벨·빈 줄)은 바이트까지 그대로 둔다.
+
+    이미 상한까지 잘려 저장된 본문(저자게이트 1 판본)의 건은 상한을 넘지 않으면 다시
+    자르지 않고, 본문에 있던 잘림 표식 줄도 그대로 지나간다 — 표식을 겹쳐 붙이지 않는다.
+    상한이 그때보다 낮아져(R16 500 → 150) 다시 잘라야 하면, 옛 표식을 새 표식 하나로
+    갈아 끼운다. 원래 길이는 옛 표식이 적은 값이다 — 잘린 본문 길이가 원래 길이가 아니다.
+    """
+    if not block:
+        return block
+    lines = block.split("\n")
+    out: list[str] = []
+    i = 0
+    while i < len(lines):
+        limit = _dialogue_label_limit(lines[i])
+        out.append(lines[i])
+        i += 1
+        if limit is None:
+            continue
+        end = i
+        while end < len(lines) and lines[end].startswith(">"):
+            end += 1
+        quoted = lines[i:end]
+        text = "\n".join(line[2:] if line.startswith("> ") else line[1:] for line in quoted)
+        if len(text) > limit:
+            total = len(text)
+            earlier = _truncated_total(lines[end]) if end < len(lines) else None
+            if earlier is not None:
+                total = earlier
+                end += 1          # 옛 표식은 아래 새 표식으로 갈아 끼운다
+            out.extend(f"> {line}".rstrip() for line in text[:limit].splitlines() or [""])
+            out.append(messages.msg("dialogue_truncated", lang, total=total, limit=limit))
+        else:
+            out.extend(quoted)
+        i = end
+    return "\n".join(out)
+
+
+def _truncated_total(line: str) -> int | None:
+    """줄이 잘림 표식(지원 언어 어느 것이든)이면 거기 적힌 원래 길이, 아니면 `None`."""
+    for lang in messages.SUPPORTED_LANGS:
+        pattern = re.escape(messages.msg("dialogue_truncated", lang, total="\0", limit="\1"))
+        pattern = pattern.replace("\0", r"(\d+)").replace("\1", r"\d+")
+        match = re.fullmatch(pattern, line)
+        if match:
+            return int(match.group(1))
+    return None
+
+
+def _peer_body(row: dict) -> str:
+    """수집 단계가 붙인 보낸 쪽 접두(`[이름] `)를 뗀다 — 이름은 라벨이 싣는다.
+
+    접두는 대장 지문을 위해 수집 단계가 만든 것이다(`transcript._peer_text` ·
+    `_codex_peer_text`). 이름이 없을 때 Claude 판독은 「다른 세션」을 접두로 쓰므로 그것도
+    뗀다. 접두가 없으면(봉투를 못 가른 원본) 그대로 둔다.
+    """
+    text = str(row.get("text", ""))
+    for who in (row.get("sender"), "다른 세션"):
+        if who and text.startswith(f"[{who}]"):
+            return text[len(who) + 2:].lstrip(" ")
+    return text
 
 
 def render_dialogue(rows: list, lang: str = "ko") -> str:
@@ -263,15 +400,18 @@ def render_dialogue(rows: list, lang: str = "ko") -> str:
     자동압축 분석(2026-08-18)에서 가져온 부품: 압축이 97% 를 버리고도 자연스러운 이유는
     요약 옆에 최근 대화 **원문**이 붙어 있어서다. 모델이 옮겨 적지 않으므로(D-8 과 같은
     원리) 생성 토큰 0, 변형 사고도 구조적으로 없다.
+
+    **저장본에는 어느 건도 자르지 않는다.** 조수 응답·다른 세션 메시지의 상한은 재개 지시를
+    그릴 때 `cap_dialogue_block` 이 적용한다(R14-H1 S2).
     """
     if not rows:
         return messages.msg("dialogue_empty", lang)
     out = []
     for row in rows:
-        label = messages.msg("dialogue_user_label" if row.get("role") == "user"
-                             else "dialogue_assistant_label", lang)
-        out.append(f"**{label}**")
-        for line in str(row.get("text", "")).splitlines() or [""]:
+        text = (_peer_body(row) if row.get("role") == "user" and row.get("kind") == "peer"
+                else str(row.get("text", "")))
+        out.append(f"**{_dialogue_label(row, lang)}**")
+        for line in text.splitlines() or [""]:
             out.append(f"> {line}".rstrip())
         out.append("")
     return "\n".join(out).rstrip()
@@ -309,9 +449,9 @@ def recap_span(ledger: list, dialogue: list) -> list[str]:
 def assemble_body(meta: dict, sections: dict, files_touched: list, created_human: str,
                   lang: str = "ko", ledger: list | None = None,
                   dialogue: list | None = None, ledger_unavailable: bool = False) -> str:
-    """라이브 Body Template 18헤딩을 바이트 결정적으로 조립한다.
+    """라이브 Body Template 19헤딩을 바이트 결정적으로 조립한다.
 
-    **13개는 어댑터가 채우는 절**이고, 넷(`Git State`·`Files Touched`·`Utterance Ledger`·
+    **15개는 어댑터가 채우는 절**이고, 넷(`Git State`·`Files Touched`·`Utterance Ledger`·
     `Recent Dialogue`)은 **CLI 가 만드는 데이터 블록**이다. 헤딩·frontmatter 키·파일명 규칙은
     언어 무관 불변 — 번역 대상은 각 절의 기본값(placeholder)·고정 주석 줄·Git State 라인·
     빈 값 문구뿐이다.
@@ -410,6 +550,13 @@ def assemble_body(meta: dict, sections: dict, files_touched: list, created_human
         f"body_contract: {meta.get('body_contract', 1)}\n"
         f"exact_source_uids: {json.dumps(meta.get('exact_source_uids') or [], ensure_ascii=False)}\n"
         f"exact_target_paths: {json.dumps(meta.get('exact_target_paths') or [], ensure_ascii=False)}\n"
+        # 이 토픽에서 마지막으로 매긴 원칙 후보 번호(R17). 닫힌 후보는 다음 판에 안 실리므로
+        # 본문만 보고 세면 닫힌 번호를 다시 쓴다.
+        f"principle_seq: {meta.get('principle_seq') or 0}\n"
+        # 열린 후보를 이어 싣지 못한 저장본(R17). 파일 이름 → 못 읽은 채 번호를 매기기
+        # 시작한 자리. 다음 저장이 다시 읽어 되살린다. 없으면 줄도 없다.
+        + (f"principle_unread: {json.dumps(meta['principle_unread'], ensure_ascii=False)}\n"
+           if meta.get("principle_unread") else "") +
         f"git_branch: {git['branch'] if git['branch'] else 'null'}\n"
         f"git_commit: {git['commit'] if git['commit'] else 'null'}\n"
         f"git_dirty: {('true' if git['dirty'] else 'false') if git['is_git'] else 'null'}\n"
@@ -456,6 +603,10 @@ def assemble_body(meta: dict, sections: dict, files_touched: list, created_human
         "## Lessons\n\n"
         f"{messages.msg('lessons_note', lang)}\n\n"
         f"{_section(sections.get('lessons'), messages.msg('lessons_default', lang))}\n\n"
+        # 원칙 후보(R17) — 사용자 확인을 기다리는 것이라 규율(Standing Directives)과 다른 절이다.
+        "## Principle Candidates\n\n"
+        f"{messages.msg('principle_note', lang)}\n\n"
+        f"{_section(sections.get('principles'), messages.msg('principle_unjudged', lang))}\n\n"
         # 대장은 **데이터**다(Git State·Files Touched 와 같은 급). 어댑터가 배열로 넘기고
         # CLI 가 렌더한다 — 마크다운을 넘겨받아 정규식으로 파싱하면 형식 사고가 되풀이된다.
         # 가운데쯤 두는 이유: U자 기억 곡선의 회수율 최저 구간에는 색인으로 다시 찾을 수
@@ -526,6 +677,7 @@ def _extract_section(body: str, heading: str, skip_quotes: bool = False) -> str:
 
     `skip_quotes` 는 **CLI 가 인용을 만들어 넣는 절에만** 켠다. 지금은
     `Exact Next Step` 하나다 — 근거 발화 원문과 미승인 경고가 거기 `> ` 로 붙는다.
+    근거 원문 앞의 출처 경계 줄(`QUOTE_MARK`, R14-H1 S6)도 CLI 가 넣은 것이라 같이 건너뛴다.
     다른 절의 인용은 사용자가 쓴 산문이므로 버리면 안 된다: 전 절에 켰더니
     `> CI 용량이 소진되어 배포가 막혔다` 같은 정당한 블로커가 인덱스에서 사라졌다
     (외부 리뷰 실측).
@@ -541,7 +693,7 @@ def _extract_section(body: str, heading: str, skip_quotes: bool = False) -> str:
             # `> ` 로 시작한다. 예전에는 `lstrip("-*> ")` 이 인용부호를 벗겨 그것들을
             # 본문처럼 뽑았고, Exact 절 맨 앞에 미승인 경고가 붙자 **인덱스의 「다음:」이
             # 실제 행동 대신 경고문을 싣게 됐다**(외부 리뷰 실측 · test_14 3건).
-            if skip_quotes and stripped.startswith(">"):
+            if skip_quotes and (stripped.startswith(">") or quote_mark_uid(stripped)):
                 continue
             text = stripped.lstrip("-*> ").strip()
             text = re.sub(r"^\[[ xX]\]\s*", "", text)  # checkbox 마커 제거
@@ -602,10 +754,40 @@ _RELATION_RE = re.compile(
     r"\b(" + "|".join(RELATION_TOKENS) + r")\s*[:：]\s*([^\s,)\]]+)")
 
 
+#: 들여쓰지 않은 목록 표시나 헤딩으로 시작하는 줄. 목록 꼴 항목은 여기서 끝난다.
+_ITEM_START_RE = re.compile(r"(?:[-*+]|\d+[.)]|#{1,6})(?:\s|$)")
+
+
+def _split_records(section_text: str, head_re: re.Pattern) -> list[tuple[str, str]]:
+    """절을 `(머리줄, 항목 전문)` 으로 쪼갠다. 머리줄을 읽는 두 파서가 함께 쓴다.
+
+    항목은 다음 머리줄에서 끝난다. ID 가 없는 항목도 경계다 — 목록 꼴 항목은
+    `_ITEM_START_RE` 줄에서, 헤딩 꼴 항목은 본문에 목록을 가지므로(사고의 다섯 칸) 같은
+    단계 헤딩에서만 끝난다. 전문은 끝의 빈 줄만 뺀 원문이다.
+
+    승계(`cli._split_rendered_items`)의 경계 `- **` 와 다르다. 승계는 CLI 가 렌더한 절을
+    옮기지만, 이쪽은 ID 없는 항목이 섞인 손으로 쓴 옛 절도 읽어 한 항목만 보여 준다.
+    """
+    records: list[tuple[str, list[str]]] = []
+    lines, heading = None, ""
+    for raw in section_text.splitlines():
+        if head_re.match(raw):
+            lines = [raw]
+            records.append((raw, lines))
+            heading = raw.split(None, 1)[0] + " " if raw.startswith("#") else ""
+        elif lines is not None and (raw.startswith(heading) if heading
+                                    else _ITEM_START_RE.match(raw)):
+            lines = None
+        elif lines is not None:
+            lines.append(raw)
+    return [(head, "\n".join(body).rstrip()) for head, body in records]
+
+
 def parse_decisions(section_text: str) -> list[dict]:
     """`## Decisions` / `## Unapproved Proposals` 의 **머리줄 레코드만** 뽑는다.
 
-    반환: `{"id", "text", "owner", "relations": [{"token", "target"}]}`.
+    반환: `{"id", "text", "full_text", "owner", "relations": [{"token", "target"}]}`.
+    `full_text` 는 사람이 읽을 항목 원문이고, 구조로 해석하지 않는다.
 
     ID 가 없는 항목은 **건너뛴다.** 없는 ID 를 지어내면 색인이 거짓이 된다 — 옛 저장본은
     ID 가 없으므로 자연히 색인에 안 오르고, 그건 「소급 재작성 금지」의 결과다.
@@ -614,13 +796,11 @@ def parse_decisions(section_text: str) -> list[dict]:
     보지 않는다.
     """
     items: list[dict] = []
-    for raw in section_text.splitlines():
+    for raw, full_text in _split_records(section_text, _DECISION_ID_RE):
         head = _DECISION_ID_RE.match(raw)
-        if not head:
-            continue
-
         rest = raw[head.end():].strip(" *:—-")
-        item = {"id": head.group(1), "text": rest, "owner": "", "relations": []}
+        item = {"id": head.group(1), "text": rest, "full_text": full_text,
+                "owner": "", "relations": []}
 
         # 전에는 ID 뒤의 모든 줄을 같은 항목의 구조로 재해석했다. 그래서 CLI 가 넣은
         # 인용 원문과 어댑터 해석 산문 속 관계 토큰까지 관계·주체가 됐다. 이제 관계와
@@ -659,13 +839,12 @@ def parse_incident_records(section_text: str) -> list[dict]:
     함께 생산하는 내부 값이다. 공개 결정 색인은 이 내부 값은 내보내지 않는다.
     """
     records: list[dict] = []
-    for heading in section_text.splitlines():
-        if not _INCIDENT_HEADING_RE.match(heading):
-            continue
+    for heading, full_text in _split_records(section_text, _INCIDENT_HEADING_RE):
         parsed = parse_decisions(heading)
         if not parsed:
             continue
         item = parsed[0]
+        item["full_text"] = full_text
         unknown: list[str] = []
         for group in re.findall(r"\(([^)]*)\)", heading):
             for token in re.findall(
