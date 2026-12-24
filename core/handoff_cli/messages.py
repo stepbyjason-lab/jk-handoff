@@ -85,6 +85,24 @@ BLOCKER_DEFAULTS = frozenset({
     "No blockers.",
 })
 
+#: 원칙 후보를 거르는 기준(R17-H3). 저장 안내와 재개 안내가 같은 글을 쓴다 — 갈라지면
+#: 저장이 올린 것을 재개가 다른 잣대로 거른다.
+_PRINCIPLE_TEST_KO = (
+    "① 사용자가 그 상황에서 왜 그렇게 판단했는지 **원인**을 찾는다. ② 원인이 같은 발화는 후보 하나로 합친다. "
+    "③ 문장은 발화를 다듬은 것이 아니라 「어떤 상황이면 어떻게 행동한다」로 쓴다. ④ 그 일에만 걸리는 지시·지적과, "
+    "사용량·그 주 할 일에 따라 바뀌는 것(벤더 배정·가동 범위·절약·한시 예외)은 뺀다. ⑤ 이미 있는 원칙(재개 출력의 필독, "
+    "프로젝트 규칙·원칙 문서. 분야 원칙이 경로로만 실렸으면 관련된 것을 연다)과 견주어 뜻이 이미 있으면 문장이 달라도 뺀다. ⑥ 여러 개가 남으면 발화를 옮긴 것이 아닌지 "
+    "다시 본다. "
+)
+_PRINCIPLE_TEST_EN = (
+    "(1) Find the **cause**: why the user judged that way in that situation. (2) Merge utterances with the same cause into one "
+    "candidate. (3) Write it as \"in such a situation, act this way\", not as a polished utterance. (4) Drop instructions and "
+    "corrections that apply to that task only, and anything that changes with usage or this week's work (vendor assignment, "
+    "what is running, saving mode, temporary exceptions). (5) Compare with the principles that already exist (the must-read in "
+    "the resume output, the project's rules and principles documents; if a field-specific one is given only as a path, open the relevant ones) and drop it if the meaning is already there, even in "
+    "different words. (6) If several are left, check again that you are not just copying utterances. "
+)
+
 GROUP_HEADINGS = {
     "ko": {
         "active": "## 진행 중",
@@ -174,8 +192,9 @@ _MESSAGES: dict[str, dict[str, str]] = {
             "**증거**(실측/추론/1회 관측) · **대신**(막았으면 대안). 개수 상한은 없다."
         ),
         "principle_note": (
-            "> 사용자가 **앞으로 계속 지킬 규칙**으로 말한 발화다. 아직 원칙이 아니다 — 이어받은 세션이 "
-            "사용자에게 확인받은 것만 원칙 문서에 들어간다. 답이 올 때까지 CLI 가 다음 저장본에 이어 싣는다."
+            "> 사용자가 어떤 상황에서 내린 판단의 **원인**을 찾아, 같은 상황에서 어떻게 행동할지로 쓴 것이다. 아직 원칙이 "
+            "아니다 — 이어받은 세션이 같은 기준으로 다시 거르고, 사용자에게 확인받은 것만 원칙 문서에 들어간다. 거르거나 "
+            "답이 올 때까지 CLI 가 다음 저장본에 이어 싣는다."
         ),
         "principle_none": "- 이 세션에서 뽑은 원칙 후보 없음.",
         "principle_unjudged": "(원칙 후보를 판단하지 않은 저장이다 — `principle_candidates` 가 오지 않았다. 후보가 없다는 뜻이 아니다.)",
@@ -185,29 +204,40 @@ _MESSAGES: dict[str, dict[str, str]] = {
         "principle_before_cut": "앞 조수 말(원래 {total}자 중 뒤 {limit}자): …",
         "principle_before_none": "앞 조수 말: 없음",
         "principle_context": "문맥(비권위): ",
+        "principle_cause": "원인(비권위): ",
         "principle_text": "원칙 문장(비권위): ",
+        "principle_filtered_line": "- 걸러짐 {id}(사용자 답 없음) — {text} · 이유: {result}",
         "principle_closed_line": "- 닫힘 {id} — 출처: {uids} · user · 결과: {result}",
         "warn_principles_unjudged": (
             "원칙 후보를 판단하지 않은 저장이다 — 페이로드에 `principle_candidates` 가 없다. "
             "`utterances` 출력의 `principle_guide` 를 보고 후보를 배열로 넘긴다(없으면 `[]`)."
         ),
         "principle_guide": (
-            "원칙 후보: 이 대장의 사용자 발화 가운데 **앞으로 계속 지킬 규칙**으로 말한 것을 네가 판단해 저장 "
-            "페이로드 최상위 `principle_candidates` 배열로 넘긴다. 말투가 아니라 뜻으로 고른다 — 꾸중·되묻기·"
-            "짧은 승인도 계속 지킬 규칙을 정했으면 후보다. 이번 일에만 걸리는 지시와, 사용량·그 주 할 일에 따라 "
-            "바뀌는 것(벤더 배정·가동 범위·절약·한시 예외)은 후보가 아니다. 항목 모양: "
-            '{"source": ["U0012"], "interpretation": "원칙으로 넣을 문장 하나", "context": "무엇을 두고 한 말인가"}. '
-            "원문과 바로 앞 조수 말은 CLI 가 넣으니 옮겨 적지 않는다. 후보가 없으면 `[]` 를 넘긴다 — 키를 빼면 "
-            "판단하지 않은 저장으로 남는다. `open_principle_candidates` 는 사용자 답을 기다리는 후보이고 CLI 가 "
-            "이어 실으니 다시 넘기지 않는다. 사용자가 답한 후보만 `principle_closed` 에 "
-            '{"id": "P1", "source": ["U0034"], "result": "승인 — 어디에 넣었는지, 또는 기각"} 으로 닫는다. '
+            "원칙 후보: 사용자 발화를 고르거나 옮기는 일이 아니다. " + _PRINCIPLE_TEST_KO + "없는 것이 보통이고, 없으면 "
+            "`[]` 를 넘긴다 — 키를 빼면 판단하지 않은 저장으로 남는다. 남은 것만 저장 페이로드 최상위 "
+            "`principle_candidates` 배열로 넘긴다. 항목 모양: "
+            '{"source": ["U0012", "U0034"], "interpretation": "어떤 상황이면 어떻게 행동한다", '
+            '"context": "무엇을 두고 한 말인가", "cause": "사용자가 그 판단을 내린 원인"}. '
+            "원문과 바로 앞 조수 말은 CLI 가 넣으니 옮겨 적지 않는다. `open_principle_candidates` 는 앞 저장에서 이어 온 "
+            "후보다. 다시 넘기지 말고, 재개 때 거른 것과 지금 같은 기준으로 걸리는 것을 `principle_filtered` 에 "
+            '{"id": "P1", "result": "거른 이유 한 줄"} 로 닫는다 — 사용자 답이 없어도 된다. 사용자가 답한 후보는 '
+            "`principle_closed` 에 "
+            '{"id": "P2", "source": ["U0034"], "result": "승인 — 어디에 넣었는지, 또는 기각"} 으로 닫는다. '
+            "둘 다 아닌 것만 다음 저장본에 이어 실린다. "
             "발화 대장의 처분은 지금처럼 따로 한다(후보이기만 한 발화는 `없음` 과 이유). 이 도구는 원칙 문서를 쓰지 않는다."
         ),
         "resume_principle_intro": (
-            "[원칙 후보 {count}건 — 앞 세션들이 사용자 발화에서 뽑았고, 사용자 확인을 기다린다]\n"
-            "아직 원칙이 아니다. 규칙이나 지시로 쓰지 않는다. 원문(`>` 줄)이 사용자의 말이고, 문맥과 원칙 문장은 "
+            "[원칙 후보 {count}건 — 앞 세션들이 뽑은 재료다. 사용자에게 묻기 전에 네가 먼저 거른다]\n"
+            "아직 원칙이 아니다. 규칙이나 지시로 쓰지 않는다. 원문(`>` 줄)이 사용자의 말이고, 문맥·원인·원칙 문장은 "
             "저장한 모델의 해석이다."
         ),
+        "resume_principle_before_omitted": (
+            "(후보마다 「앞 조수 말」 줄은 싣지 않는다 — 저장본 `{detail_path}` 의 `## Principle Candidates` 해당 P 번호에 있다. "
+            "확인 요청 때 앞말이 필요하면 거기서 연다.)"
+        ),
+        "resume_budget_exceeded": "[경고: 보존할 내용을 유지해 재개 출력이 63,488바이트(62 KiB)를 초과한다]",
+        "resume_budget_boundary_unknown": "[경고: 대화 경계를 확인하지 못해 63,488바이트(62 KiB) 예산을 적용하지 못했다]",
+        "resume_budget_omitted": "[출력 크기 제한으로 조수·다른 세션 메시지 {count}건 생략; 원문은 저장본에 있다]",
         "resume_ledger_candidates": (
             "[madi 대장 원칙 후보{count} — {path}] 아직 원칙이 아니다. 재개할 때는 이 파일을 열지 않는다 — 전문은 "
             "사용자와 원칙을 확인할 때 연다. 복명에는 대괄호 안만 적고, 이 후보를 항목마다 묻지 않는다."
@@ -215,9 +245,11 @@ _MESSAGES: dict[str, dict[str, str]] = {
         "resume_ledger_candidates_count": " {count}건",
         "resume_ledger_candidates_unreadable": "[madi 대장 원칙 후보 {path} 를 읽지 못했다: {reason}]",
         "resume_ack_principles": (
-            "**원칙 후보 확인 요청** — 위 칸을 채운 뒤, 위 5 의 원칙 후보마다 번호 · 사용자 원문 · 원칙으로 넣을 문장을 "
-            "적고 원칙으로 넣을지 사용자에게 묻는다. 이미 있는 원칙과 겹치거나 부딪히면 그것도 적는다. 사용자가 "
-            "승인한 것만 원칙 문서에 넣고, 답을 받기 전에는 원칙 문서를 고치지 않는다."
+            "**원칙 후보 거르기** — 위 칸을 채운 뒤, 위 5 의 원칙 후보를 그대로 묻지 말고 먼저 거른다. " + _PRINCIPLE_TEST_KO +
+            "앞 저장본에서 이어 온 후보도 똑같이 거른다. 거른 후보는 번호와 이유를 한 줄로만 알리고, 이 세션을 저장할 때 "
+            "`principle_filtered` 로 닫는다. **남은 것이 있을 때만** 원인 · 사용자 원문 · 원칙으로 넣을 문장을 적고 원칙으로 "
+            "넣을지 사용자에게 묻는다. 이미 있는 원칙과 부딪히면 그것도 적는다. 남은 것이 없으면 묻지 않는다. 사용자가 승인한 것만 원칙 문서에 넣고, 답을 받기 전에는 "
+            "원칙 문서를 고치지 않는다."
         ),
         "ledger_empty": "(발화 대장 없음 — 세션 식별자가 없어 전수 처분을 검증하지 못했다.)",
         # 세션 값은 있었는데 전사를 못 찾았거나 전부 못 읽었다 — **0건인 대장과 다른 상태다.**
@@ -270,12 +302,14 @@ _MESSAGES: dict[str, dict[str, str]] = {
         "standing_default": "이 세션에서 새로 걸린 상시 규율 없음.",
         "dialogue_note": (
             "> 최근 대화 원문(도구 결과 제외) — CLI 가 트랜스크립트에서 삽입. 저장본에는 원문 "
-            "전체가 있고, 재개 지시에는 사용자 발화를 그대로, 조수 응답·다른 세션 메시지는 한 건 "
-            "상한까지 싣고 잘린 건 그 끝에 밝힌다. 요약이 아니라 육성이다. 방향과 어조는 여기서 읽는다."
+            "전체가 있고, 재개 지시에는 사용자 발화를 그대로, 조수 응답은 상한까지·다른 세션 메시지는 "
+            "첫 줄만 싣고 잘린 건 그 끝에 밝히며, 62 KiB 예산을 넘으면 오래된 조수·다른 세션부터 생략한다. "
+            "요약이 아니라 육성이다. 방향과 어조는 여기서 읽는다."
         ),
         "dialogue_empty": "(대화 꼬리 없음 — 세션 식별자가 없거나 전사를 찾지 못해 추출하지 못했다.)",
         "dialogue_user_label": "사용자",
         "dialogue_assistant_label": "조수",
+        "dialogue_unknown_label": "분류되지 않은 발화",
         "dialogue_peer_label": "다른 세션 — {sender}",
         "dialogue_peer_unknown_label": "다른 세션",
         "dialogue_truncated": "(잘림 — 원래 {total}자 중 앞 {limit}자만 실었다)",
@@ -338,7 +372,7 @@ _MESSAGES: dict[str, dict[str, str]] = {
                                     "따라야 하는지는 `handoff_cli decisions` 로 확인한 뒤 정한다."),
         "resume_decisions_incomplete": ("⚠ 결정 투영이 **불완전하다** — 저장본 일부를 못 읽었거나 대장 스냅샷 파생이 실패했다. "
                                         "여기 없는 결정이 있을 수 있고, 확인되지 않은 항목을 현재 지시로 올리지 않는다."),
-        "resume_decision_gaps_unproven": ("결정 {total}건 · D{first}~D{last} · 빈 번호 {gaps} — "
+        "resume_decision_gaps_unproven": ("결정 {total}건 · D{first}~D{last} · 빈 번호 {gap_count}개: {gaps} — "
                                           "**유실인지 건너뜀인지 알 수 없다.** 동결된 대장 형식에는 "
                                           "공백 원인을 증명하는 자료가 없다."),
         "resume_decisions_alive": ("살아 있는 결정 {count}건 — 그대로 따른다. "
@@ -354,6 +388,8 @@ _MESSAGES: dict[str, dict[str, str]] = {
                                             "`handoff_cli decisions --id <ID>` 로 확인한 뒤 정한다."),
         "resume_standing_pointers_omitted": ("(출처 뒤에 `→` 로 다른 문서를 가리키는 한 줄 규율 {count}건 — "
                                             "싣지 않는다. 저장본 `## Standing Directives` 에 그대로 있다.)"),
+        "resume_standing_readings_omitted": ("(규율마다 「해석(비권위)」 줄 {count}건 — 싣지 않는다. 위 `>` 줄이 사용자 원문이다. "
+                                            "해석은 저장본 `{detail_path}` 의 `## Standing Directives` 에 그대로 있다.)"),
         "resume_source_open": "미완료(Open)",
         "resume_source_blockers": "차단(Blockers)",
         "resume_block_scope": "━━━ 1. 범위 ━━━",
@@ -418,6 +454,12 @@ _MESSAGES: dict[str, dict[str, str]] = {
         ),
         "resume_source_must_read_region": "필독 구간 — {path} 에서 읽은 원문",
         "resume_source_must_read_doc": "필독 전문 — {path}",
+        "resume_must_read_core_titles": "[분야 절(일이 생기면 연다): {titles} — 원문 `{path}`]",
+        "resume_must_read_core_unclosed": ("[경고: `handoff:core` 표지를 열고 닫지 않았다 — 위는 덜지 않은 전문이다. "
+                                          "`{path}` 에 `<!-- /handoff:core -->` 를 단다]"),
+        "resume_must_read_open_titles": "[열린 줄 {count}개 — 지금·다음·닫는 조건은 원문 `{path}`]",
+        "resume_must_read_marker_mismatch": ("[경고: `{marker}` 표지가 둘 이상이거나 짝이 맞지 않는다 — 위는 덜지 않은 전문이다. "
+                                            "`{path}` 의 표지를 바로잡는다]"),
         "resume_must_read_unreadable": "[필독을 읽지 못했다 — {path}: {reason}]",
         "resume_must_read_missing": "파일 없음",
         "resume_must_read_no_marker": "필독 구간 표지(`<!-- handoff:must-read -->` … `<!-- /handoff:must-read -->`)가 없다",
@@ -608,6 +650,9 @@ _MESSAGES: dict[str, dict[str, str]] = {
             "files_touched 에 프로젝트 루트 밖 경로 {count}개 발견: {paths} — "
             "다른 프로젝트 작업이 섞였는지, `--root` 가 맞는지 확인하라."
         ),
+        "warn_standing_exclusion_rejected": (
+            "상시 규율 제외 미적용 [{index}] `{item_id}` — 사유: {reason}."
+        ),
     },
     "en": {
         "intent_default": "- Start: (session intent not recorded)",
@@ -691,9 +736,9 @@ _MESSAGES: dict[str, dict[str, str]] = {
             "There is no cap on count."
         ),
         "principle_note": (
-            "> Utterances the user meant as **a rule to keep from now on**. Not principles yet -- only what the "
-            "inheriting session confirms with the user goes into the principles document. The CLI carries each one "
-            "into later saves until the user answers."
+            "> The **cause** behind a judgement the user made in some situation, written as how to act in that situation. Not "
+            "principles yet -- the inheriting session filters them again by the same test, and only what the user confirms goes "
+            "into the principles document. The CLI carries each one into later saves until it is filtered out or answered."
         ),
         "principle_none": "- No principle candidates from this session.",
         "principle_unjudged": "(This save did not judge principle candidates -- `principle_candidates` was not given. It does not mean there were none.)",
@@ -703,31 +748,41 @@ _MESSAGES: dict[str, dict[str, str]] = {
         "principle_before_cut": "Preceding assistant message (last {limit} of {total} characters): …",
         "principle_before_none": "Preceding assistant message: none",
         "principle_context": "Context (non-authoritative): ",
+        "principle_cause": "Cause (non-authoritative): ",
         "principle_text": "Principle wording (non-authoritative): ",
+        "principle_filtered_line": "- Filtered out {id} (no user answer) — {text} · why: {result}",
         "principle_closed_line": "- Closed {id} — source: {uids} · user · result: {result}",
         "warn_principles_unjudged": (
             "This save did not judge principle candidates -- the payload has no `principle_candidates`. "
             "Follow `principle_guide` in the `utterances` output and pass them as an array (`[]` when there are none)."
         ),
         "principle_guide": (
-            "Principle candidates: among the user utterances in this ledger, judge which ones the user meant as "
-            "**a rule to keep from now on**, and pass them in the top-level `principle_candidates` array of the save "
-            "payload. Judge by meaning, not phrasing -- a scolding, a counter-question or a short approval counts when "
-            "it sets a lasting rule. An instruction for this task only, or anything that changes with usage or this "
-            "week's work (vendor assignment, what is running, saving mode, temporary exceptions), does not. Item shape: "
-            '{"source": ["U0012"], "interpretation": "one sentence to add as a principle", "context": "what it was said about"}. '
-            "The CLI inserts the original words and the preceding assistant message, so do not copy them. Pass `[]` when "
-            "there are none -- leaving the key out records a save that did not judge. `open_principle_candidates` are "
-            "waiting for the user's answer and the CLI carries them over, so do not pass them again. Close only the ones "
-            "the user answered, in `principle_closed`: "
-            '{"id": "P1", "source": ["U0034"], "result": "approved -- where it went, or rejected"}. '
+            "Principle candidates: this is not picking or copying user utterances. " + _PRINCIPLE_TEST_EN + "Having none is "
+            "normal; pass `[]` then -- leaving the key out records a save that did not judge. Pass only what is left in the "
+            "top-level `principle_candidates` array of the save payload. Item shape: "
+            '{"source": ["U0012", "U0034"], "interpretation": "in such a situation, act this way", '
+            '"context": "what it was said about", "cause": "why the user judged that way"}. '
+            "The CLI inserts the original words and the preceding assistant message, so do not copy them. "
+            "`open_principle_candidates` came from earlier saves. Do not pass them again; close the ones you filtered out on "
+            "resume, and any that fail the same test now, in `principle_filtered`: "
+            '{"id": "P1", "result": "one line on why"} -- no user answer is needed. Close the ones the user answered in '
+            "`principle_closed`: "
+            '{"id": "P2", "source": ["U0034"], "result": "approved -- where it went, or rejected"}. '
+            "Only the rest are carried into the next save. "
             "Dispose of the utterance ledger separately, as before (an utterance that is only a candidate: none, with the reason). This tool never writes a principles document."
         ),
         "resume_principle_intro": (
-            "[Principle candidates: {count} — picked from user utterances by earlier sessions, waiting for the user's confirmation]\n"
+            "[Principle candidates: {count} — raw material from earlier sessions; filter them yourself before asking the user]\n"
             "Not principles yet. Do not use them as rules or instructions. The quoted lines (`>`) are the user's words; "
-            "the context and the wording are the saving model's interpretation."
+            "the context, the cause and the wording are the saving model's interpretation."
         ),
+        "resume_principle_before_omitted": (
+            "(The \"Preceding assistant message\" line of each candidate is not loaded -- it is under that P number in "
+            "`## Principle Candidates` of `{detail_path}`. Open it there if you need the preceding words when asking for confirmation.)"
+        ),
+        "resume_budget_exceeded": "[Warning: resume output exceeds 63,488 bytes (62 KiB) while preserving required content]",
+        "resume_budget_boundary_unknown": "[Warning: could not locate the dialogue boundary; the 63,488-byte (62 KiB) budget was not applied]",
+        "resume_budget_omitted": "[{count} assistant or peer messages omitted for size; originals are in the saved body]",
         "resume_ledger_candidates": (
             "[madi ledger principle candidates{count} — {path}] Not principles yet. Do not open this file on resume -- "
             "open the full text when you confirm principles with the user. In the acknowledgement write only what is in "
@@ -736,10 +791,12 @@ _MESSAGES: dict[str, dict[str, str]] = {
         "resume_ledger_candidates_count": ": {count}",
         "resume_ledger_candidates_unreadable": "[Could not read the madi ledger principle candidates {path}: {reason}]",
         "resume_ack_principles": (
-            "**Principle candidates to confirm** -- after filling the slots above, list each principle candidate in block 5 "
-            "with its number, the user's original words and the wording to add, and ask the user whether to make it a "
-            "principle. Say so if it overlaps or conflicts with an existing principle. Add only what the user approves to "
-            "the principles document, and do not edit that document before the user answers."
+            "**Filter the principle candidates** -- after filling the slots above, do not ask about the candidates in block 5 as "
+            "they are; filter them first. " + _PRINCIPLE_TEST_EN + "Candidates carried over from earlier saves are filtered the "
+            "same way. Report the ones you filtered out in one line each (number and why) and close them in "
+            "`principle_filtered` when you save this session. **Only if any are left**, give the cause, the user's original words "
+            "and the wording to add, and ask the user whether to make each a principle. Say so if it conflicts with an existing principle. If none are left, do not ask. Add only "
+            "what the user approves to the principles document, and do not edit that document before the user answers."
         ),
         "ledger_empty": (
             "(No utterance ledger — no session id, so full accounting was not verified.)"
@@ -793,10 +850,10 @@ _MESSAGES: dict[str, dict[str, str]] = {
         "dialogue_note": (
             "> Recent dialogue verbatim (tool results excluded) — inserted by the CLI "
             "from the transcript. The saved handoff keeps every turn whole; the resume "
-            "directives carry user turns as-is and an assistant reply or another "
-            "session's message up to its per-message cap, and a cut one says so at its "
-            "end. Not a summary but the actual voice; read "
-            "direction and tone here."
+            "directives carry user turns as-is, assistant replies up to their cap, and "
+            "other sessions' messages as their first line, noting any truncation at the "
+            "end, and omit older assistant then peer messages if output exceeds the 62 KiB "
+            "budget. Not a summary but the actual voice; read direction and tone here."
         ),
         "dialogue_empty": (
             "(No dialogue tail — no session id or no transcript found, so nothing was "
@@ -804,6 +861,7 @@ _MESSAGES: dict[str, dict[str, str]] = {
         ),
         "dialogue_user_label": "User",
         "dialogue_assistant_label": "Assistant",
+        "dialogue_unknown_label": "Unclassified message",
         "dialogue_peer_label": "Other session — {sender}",
         "dialogue_peer_unknown_label": "Other session",
         "dialogue_truncated": "(truncated — first {limit} of {total} characters shown)",
@@ -868,7 +926,7 @@ _MESSAGES: dict[str, dict[str, str]] = {
                                     "Run `handoff_cli decisions` before acting on any of them."),
         "resume_decisions_incomplete": ("⚠ The decision projection is **incomplete** -- some saved versions were unreadable "
                                         "or ledger snapshot derivation failed. Decisions may be missing; do not promote unconfirmed items to current instructions."),
-        "resume_decision_gaps_unproven": ("{total} decisions, D{first}-D{last}, missing {gaps} -- "
+        "resume_decision_gaps_unproven": ("{total} decisions, D{first}-D{last}, {gap_count} missing: {gaps} -- "
                                           "**cannot tell whether they were lost or skipped**; "
                                           "the frozen ledger format has no evidence that proves the cause."),
         "resume_decisions_alive": ("{count} live decisions -- follow them as written. "
@@ -884,6 +942,8 @@ _MESSAGES: dict[str, dict[str, str]] = {
         "resume_standing_pointers_omitted": ("({count} one-line directives that point to another document with `→` right after "
                                             "their source -- not carried here. They stay as written in the saved body's "
                                             "`## Standing Directives`.)"),
+        "resume_standing_readings_omitted": ("({count} \"Reading (non-authoritative)\" lines of the directives -- not loaded. The `>` lines "
+                                            "above are the user's words. The readings are in `## Standing Directives` of `{detail_path}`.)"),
         "resume_source_open": "Open items",
         "resume_source_blockers": "Blockers",
         "resume_block_scope": "━━━ 1. Scope ━━━",
@@ -953,6 +1013,12 @@ _MESSAGES: dict[str, dict[str, str]] = {
         ),
         "resume_source_must_read_region": "Must-read section — verbatim from {path}",
         "resume_source_must_read_doc": "Must-read document in full — {path}",
+        "resume_must_read_core_titles": "[Field sections (open when the work needs them): {titles} -- full text `{path}`]",
+        "resume_must_read_core_unclosed": ("[Warning: `handoff:core` was opened but not closed -- the text above is the full, untrimmed "
+                                          "document. Add `<!-- /handoff:core -->` to `{path}`]"),
+        "resume_must_read_open_titles": "[{count} open lines -- now / next / closing condition are in `{path}`]",
+        "resume_must_read_marker_mismatch": ("[Warning: `{marker}` markers are duplicated or unpaired -- the text above is the full, untrimmed "
+                                            "document. Fix the markers in `{path}`]"),
         "resume_must_read_unreadable": "[Could not read a must-read — {path}: {reason}]",
         "resume_must_read_missing": "file not found",
         "resume_must_read_no_marker": "no must-read markers (`<!-- handoff:must-read -->` … `<!-- /handoff:must-read -->`)",
@@ -1118,6 +1184,9 @@ _MESSAGES: dict[str, dict[str, str]] = {
         "warn_cross_project_files": (
             "Found {count} path(s) outside the project root in files_touched: {paths} — "
             "check whether another project's work got mixed in, or whether `--root` is correct."
+        ),
+        "warn_standing_exclusion_rejected": (
+            "Standing directive exclusion not applied [{index}] `{item_id}` — reason: {reason}."
         ),
     },
 }

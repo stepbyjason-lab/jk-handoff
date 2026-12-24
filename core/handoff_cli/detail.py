@@ -17,8 +17,13 @@ from pathlib import Path
 from . import atomicio, messages, status as status_mod
 
 __all__ = [
+    "STANDING_FULL_ID_RE",
+    "CONFIRMATION_TS_RE",
     "topic_dir",
     "parse_frontmatter",
+    "parse_standing_exclusions",
+    "parse_standing_confirmation_doc",
+    "normalize_target_body",
     "parse_latest_target",
     "read_latest_target",
     "detail_filename",
@@ -30,6 +35,16 @@ __all__ = [
     "detect_orphan",
     "TopicSummary",
 ]
+
+STANDING_FULL_ID_RE = re.compile(r"^[\w][\w.\-]*-S\d+\Z")
+CONFIRMATION_TS_RE = re.compile(
+    r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:?\d{2})?\Z",
+    re.ASCII,
+)
+_CONFIRMATION_FENCE_RE = re.compile(
+    r"(?ms)^```(?:json[ \t]+)?handoff-standing-confirmation[ \t]*\r?\n(.*?)\r?\n```[ \t]*$"
+)
+_CONFIRMATION_DECISIONS = frozenset({"exclude", "keep", "unconfirmed"})
 
 _BODY_FILE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}-\d{6}-[0-9a-f]{8}\.md$")
 _LATEST_ARROW_RE = re.compile(r"#\s*LATEST\s*(?:->|→)\s*(\S+)")
@@ -62,6 +77,154 @@ def parse_frontmatter(text: str) -> tuple[dict, str]:
             key, _, value = line.partition(":")
             data[key.strip()] = value.strip()
     return data, body
+
+
+def normalize_target_body(raw: object, expected_topic: str) -> tuple[str | None, str | None]:
+    """확인 대상 본문 경로를 `<filename>.md` 로 정규화한다.
+
+    허용 입력은 순수 본문 파일명(`<filename>.md`) 또는 현재 토픽의 정확한 저장소 상대경로
+    (`.handoff/<topic>/<filename>.md`, 선두 `./` 및 역슬래시 허용)뿐이다. 다른 토픽 경로·
+    상위 경로(`..`)·절대경로·비본문 파일명은 불일치로 거부한다.
+    """
+    if not isinstance(raw, str) or not raw.strip():
+        return None, "missing_field"
+    val = raw.strip()
+    if val.startswith(("/", "\\")) or re.match(r"^[A-Za-z]:", val):
+        return None, "target_body_mismatch"
+    norm = val.replace("\\", "/")
+    while norm.startswith("./"):
+        norm = norm[2:]
+    if not norm or "//" in norm:
+        return None, "target_body_mismatch"
+    parts = norm.split("/")
+    if any(part in (".", "..") for part in parts):
+        return None, "target_body_mismatch"
+    if len(parts) == 1:
+        return (parts[0], None) if _BODY_FILE_RE.fullmatch(parts[0]) else (None, "target_body_mismatch")
+    if (len(parts) == 3 and parts[0] == ".handoff"
+            and parts[1] == expected_topic and _BODY_FILE_RE.fullmatch(parts[2])):
+        return parts[2], None
+    return None, "target_body_mismatch"
+
+
+def parse_standing_exclusions(front_or_text: dict | str) -> list[dict]:
+    """저장본 전문 또는 frontmatter dict 에서 적용된 상시 규율 제외 기록을 읽는다."""
+    front = parse_frontmatter(front_or_text)[0] if isinstance(front_or_text, str) else front_or_text
+    if not isinstance(front, dict):
+        return []
+    raw = front.get("standing_exclusions")
+    if not raw or raw == "null":
+        return []
+    try:
+        parsed = json.loads(raw) if isinstance(raw, str) else raw
+    except ValueError:
+        return []
+    if not isinstance(parsed, list):
+        return []
+    return [dict(item) for item in parsed
+            if isinstance(item, dict) and isinstance(item.get("id"), str)]
+
+
+def _no_dup_object_pairs(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    """확인 문서 JSON 객체 안의 중복 키를 파싱 단계에서 거부한다."""
+    obj: dict[str, object] = {}
+    for key, val in pairs:
+        if key in obj:
+            raise ValueError(f"duplicate JSON key: {key}")
+        obj[key] = val
+    return obj
+
+
+def parse_standing_confirmation_doc(text: str) -> tuple[dict[str, dict] | None, str | None]:
+    """확인 문서(`.json` 또는 `.md` 내 `handoff-standing-confirmation` JSON 블록)에서
+    전체 ID 별 사용자 발화 확인 범위를 판독한다."""
+    if not isinstance(text, str) or not text.strip():
+        return None, "ambiguous_confirmation"
+    fenced = _CONFIRMATION_FENCE_RE.findall(text)
+    blocks: list = []
+    if fenced:
+        for chunk in fenced:
+            try:
+                loaded = json.loads(chunk, object_pairs_hook=_no_dup_object_pairs)
+            except ValueError:
+                return None, "ambiguous_confirmation"
+            if isinstance(loaded, list):
+                blocks.extend(loaded)
+            elif isinstance(loaded, dict):
+                if isinstance(loaded.get("confirmations"), list):
+                    blocks.extend(loaded["confirmations"])
+                else:
+                    blocks.append(loaded)
+            else:
+                return None, "ambiguous_confirmation"
+    else:
+        stripped = text.strip()
+        if not stripped.startswith(("{", "[")):
+            return None, "ambiguous_confirmation"
+        try:
+            loaded = json.loads(stripped, object_pairs_hook=_no_dup_object_pairs)
+        except ValueError:
+            return None, "ambiguous_confirmation"
+        if isinstance(loaded, list):
+            blocks = loaded
+        elif isinstance(loaded, dict):
+            if isinstance(loaded.get("confirmations"), list):
+                blocks = loaded["confirmations"]
+            elif "items" in loaded:
+                blocks = [loaded]
+            else:
+                return None, "ambiguous_confirmation"
+        else:
+            return None, "ambiguous_confirmation"
+
+    if not blocks:
+        return None, "ambiguous_confirmation"
+
+    out: dict[str, dict] = {}
+    for blk in blocks:
+        if not isinstance(blk, dict):
+            return None, "ambiguous_confirmation"
+        req_keys = ("project", "topic", "target_body", "utterance", "utterance_at")
+        if any(not isinstance(blk.get(k), str) or not blk[k].strip() for k in req_keys):
+            return None, "ambiguous_confirmation"
+        utterance_at = blk["utterance_at"].strip()
+        if not CONFIRMATION_TS_RE.fullmatch(utterance_at):
+            return None, "ambiguous_confirmation"
+        session_val = blk.get("session_id")
+        if session_val is not None and not isinstance(session_val, str):
+            return None, "ambiguous_confirmation"
+        items_raw = blk.get("items")
+        pairs: list[tuple[object, object]] = []
+        if isinstance(items_raw, dict):
+            pairs = list(items_raw.items())
+        elif isinstance(items_raw, list):
+            for elem in items_raw:
+                if not isinstance(elem, dict):
+                    return None, "ambiguous_confirmation"
+                pairs.append((elem.get("id"), elem.get("decision")))
+        else:
+            return None, "ambiguous_confirmation"
+        if not pairs:
+            return None, "ambiguous_confirmation"
+        for raw_id, raw_dec in pairs:
+            if not isinstance(raw_id, str) or not STANDING_FULL_ID_RE.fullmatch(raw_id.strip()):
+                return None, "ambiguous_confirmation"
+            full_id = raw_id.strip()
+            if full_id in out:
+                return None, "ambiguous_confirmation"
+            dec = raw_dec.strip() if isinstance(raw_dec, str) else ""
+            decision = dec if dec in _CONFIRMATION_DECISIONS else "ambiguous"
+            out[full_id] = {
+                "id": full_id,
+                "decision": decision,
+                "project": blk["project"].strip(),
+                "topic": blk["topic"].strip(),
+                "target_body": blk["target_body"].strip(),
+                "utterance": blk["utterance"].replace("\r\n", "\n"),
+                "utterance_at": utterance_at,
+                "session_id": (session_val or "").strip(),
+            }
+    return (out, None) if out else (None, "ambiguous_confirmation")
 
 
 def parse_latest_target(text: str) -> str | None:
@@ -190,8 +353,8 @@ def _who(kind) -> str:
     return _LEDGER_WHO.get(kind or "user", "")
 
 
-#: frontmatter·마크다운 구조를 만드는 문자들. 어댑터 값에 들어오면 제거한다.
-_STRUCTURE_CHARS = str.maketrans({c: " " for c in "\r\n\t\v\f\x00"})
+#: frontmatter·마크다운 구조를 만드는 문자들(유니코드 줄 구분자 포함). 어댑터 값에 들어오면 제거한다.
+_STRUCTURE_CHARS = str.maketrans({c: " " for c in "\r\n\t\v\f\x00\x1c\x1d\x1e\x85\u2028\u2029"})
 
 
 def sanitize_line(value) -> str:
@@ -288,17 +451,19 @@ def render_decisions(entries: list, quotes: dict, lang: str = "ko",
 #: **상한은 재개 지시를 그릴 때만 적용한다**(`cap_dialogue_block`). 저장본 본문에는 원문을
 #: 그대로 남긴다 — 저장할 때 자르면 그 기록이 영구히 빠진다(2026-11-16 사고).
 #:
-#: 조수 상한은 R16 에서 500 → 150 이다(통솔 판정, 사용자 대장 W49 U10). 재개에 필독 전문을
-#: 실으면서 나머지 맥락을 줄인 자리다. 조수 응답을 아예 빼지 않는 것은 꼬리 30건이 방향을
-#: 전하는 최소 건수라서다(D20) — 사용자의 짧은 답이 무엇에 대한 답인지 남긴다.
-DIALOGUE_ASSISTANT_LIMIT = 150
-DIALOGUE_PEER_LIMIT = 1500
+#: 조수는 60자로 표시하고, 다른 세션은 발신자와 첫 줄을 남긴다(첫 줄 추가 글자 상한 없음, R18 F4 확정).
+#: 출력이 62 KiB(63,488 B) 예산을 넘으면 오래된 조수부터 다른 세션 순으로 생략하며 사용자 발화와 원칙 후보는 남긴다.
+DIALOGUE_ASSISTANT_LIMIT = 60
+#: 다른 세션 메시지 식별용 표식(발신자+첫 줄만 보존; 글자 수 상한이 아니다).
+DIALOGUE_PEER_FIRST_LINE = "peer-first-line"
 
 
 def _dialogue_label(row: dict, lang: str) -> str:
     """꼬리 한 건의 라벨. 다른 세션 메시지는 `사용자` 로 찍지 않는다(S3)."""
-    if row.get("role") != "user":
+    if row.get("role") == "assistant":
         return messages.msg("dialogue_assistant_label", lang)
+    if row.get("role") != "user":
+        return messages.msg("dialogue_unknown_label", lang)
     if row.get("kind") == "peer":
         sender = sanitize_line(row.get("sender"))
         return (messages.msg("dialogue_peer_label", lang, sender=sender) if sender
@@ -306,7 +471,7 @@ def _dialogue_label(row: dict, lang: str) -> str:
     return messages.msg("dialogue_user_label", lang)
 
 
-def _dialogue_label_limit(line: str) -> int | None:
+def _dialogue_label_limit(line: str) -> int | str | None:
     """저장본 꼬리의 라벨 줄(`**라벨**`)이 상한을 받는 건이면 그 상한, 아니면 `None`.
 
     저장 언어와 재개 언어가 다를 수 있으므로 지원 언어 전부의 라벨과 대조한다. 사용자 라벨과
@@ -323,7 +488,7 @@ def _dialogue_label_limit(line: str) -> int | None:
         prefix = messages.msg("dialogue_peer_label", lang, sender="\0").split("\0", 1)[0]
         if (label == messages.msg("dialogue_peer_unknown_label", lang)
                 or label.startswith(prefix)):
-            return DIALOGUE_PEER_LIMIT
+            return DIALOGUE_PEER_FIRST_LINE
     return None
 
 
@@ -355,6 +520,18 @@ def cap_dialogue_block(block: str, lang: str = "ko") -> str:
             end += 1
         quoted = lines[i:end]
         text = "\n".join(line[2:] if line.startswith("> ") else line[1:] for line in quoted)
+        if limit == DIALOGUE_PEER_FIRST_LINE and quoted:
+            # 발신자 라벨은 위에서 보존하고 본문은 첫 줄만 남긴다.
+            out.append(quoted[0])
+            if len(quoted) > 1:
+                total = len(text)
+                earlier = _truncated_total(lines[end]) if end < len(lines) else None
+                if earlier is not None:
+                    total = earlier
+                    end += 1
+                out.append(messages.msg("dialogue_truncated", lang, total=total, limit=len(text.split("\n", 1)[0])))
+            i = end
+            continue
         if len(text) > limit:
             total = len(text)
             earlier = _truncated_total(lines[end]) if end < len(lines) else None
@@ -557,6 +734,8 @@ def assemble_body(meta: dict, sections: dict, files_touched: list, created_human
         # 시작한 자리. 다음 저장이 다시 읽어 되살린다. 없으면 줄도 없다.
         + (f"principle_unread: {json.dumps(meta['principle_unread'], ensure_ascii=False)}\n"
            if meta.get("principle_unread") else "") +
+        (f"standing_exclusions: {json.dumps(meta['standing_exclusions'], ensure_ascii=True)}\n"
+         if meta.get("standing_exclusions") else "") +
         f"git_branch: {git['branch'] if git['branch'] else 'null'}\n"
         f"git_commit: {git['commit'] if git['commit'] else 'null'}\n"
         f"git_dirty: {('true' if git['dirty'] else 'false') if git['is_git'] else 'null'}\n"

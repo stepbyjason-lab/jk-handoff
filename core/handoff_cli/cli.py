@@ -21,7 +21,7 @@ __all__ = ["cmd_save", "cmd_list", "cmd_find", "cmd_resume", "cmd_archive", "cmd
 _VALID_SOURCES = ("claude-code", "codex")
 
 # 재개 화면(「4. 현재 관측」)에 실을 변경 경로 상한. 전체 목록은 JSON `live_changed_paths` 가 가진다.
-_RESUME_PATH_SHOW_LIMIT = 20
+_RESUME_PATH_SHOW_LIMIT = 5
 
 # 어댑터가 채우는 절 **11개**. `Git State`·`Files Touched`·`Utterance Ledger` 는 CLI 가
 # 만드는 데이터 블록이라 여기 없다 — 그 셋을 합쳐 본문 헤딩은 14개다.
@@ -258,6 +258,27 @@ def _decision_projection(resolved, topic: str) -> dict:
         "complete": topic not in snapshot["topology"]["incomplete_topics"]})
 
 
+def _format_decision_gaps(gaps: list[int], lang: str = "ko") -> tuple[str, str]:
+    """연속된 빈 결정 번호를 구간으로 압축한다. `(건수 문자열, 구간 문자열)`을 반환한다.
+
+    단일 번호는 `D52`, 2개 이상 연속은 `D52~D7100`(en: `D52-D7100`)으로 묶는다.
+    """
+    nums = sorted(set(int(n) for n in gaps))
+    if not nums:
+        return "0", ""
+    sep = "-" if lang == "en" else "~"
+    ranges: list[str] = []
+    start = prev = nums[0]
+    for n in nums[1:]:
+        if n == prev + 1:
+            prev = n
+        else:
+            ranges.append(f"D{start}" if start == prev else f"D{start}{sep}D{prev}")
+            start = prev = n
+    ranges.append(f"D{start}" if start == prev else f"D{start}{sep}D{prev}")
+    return f"{len(nums):,}", ", ".join(ranges)
+
+
 def _render_decisions(projection: dict, lang: str, counted: bool = False) -> str:
     """**투영본을 표시만 한다.** 사슬을 걷지 않고, 최신판을 고르지 않고, 생사를 추론하지
     않고, ID 를 해석하지 않고, 예외를 잡아 빈 자료구조에 의미를 부여하지 않는다.
@@ -278,9 +299,10 @@ def _render_decisions(projection: dict, lang: str, counted: bool = False) -> str
         # `complete`를 원인 보증으로 재사용하지 않고 모든 공백을 미분류로 표시한다.
         key = ("resume_decision_span" if not span["gaps"]
                else "resume_decision_gaps_unproven")
+        gap_count, gaps_text = _format_decision_gaps(span["gaps"], lang)
         parts.append(messages.msg(
             key, lang, total=len(items), first=span["first"], last=span["last"],
-            gaps=", ".join("D%d" % n for n in span["gaps"])))
+            gap_count=gap_count, gaps=gaps_text))
     if not complete:
         parts.append(messages.msg("resume_decisions_incomplete", lang))
 
@@ -343,6 +365,23 @@ def _drop_standing_pointers(items: list[str]) -> tuple[list[str], int]:
             continue
         kept.append(text)
     return kept, dropped
+
+
+#: 상시 규율 항목 안의 해석 줄 머리(R18 S2). 저장 언어와 재개 언어가 다를 수 있어 둘 다 건다.
+_STANDING_READING_PREFIXES = tuple("  " + messages.msg("decision_interp_prefix", lang)
+                                   for lang in ("ko", "en"))
+
+
+def _drop_standing_readings(items: list[str]) -> tuple[list[str], int]:
+    """항목마다 「해석(비권위)」 줄만 뺀다. 사용자 원문(`>` 줄)과 머리줄은 그대로. `(항목, 뺀 줄 수)`."""
+    out: list[str] = []
+    dropped = 0
+    for text in items:
+        lines = text.split("\n")
+        kept = [line for line in lines if not line.startswith(_STANDING_READING_PREFIXES)]
+        dropped += len(lines) - len(kept)
+        out.append("\n".join(kept))
+    return out, dropped
 
 
 def _changed_paths_text(paths: list[str] | None, lang: str) -> str:
@@ -459,6 +498,7 @@ def resume_directives(project_name: str, topic: str, lang: str, *, project_root:
         # 블록(2)에 실으면 확인받지 않은 말이 지킬 규칙으로 읽힌다. 없으면 아무것도 싣지 않는다.
         # madi 대장 후보는 건수와 경로 한 줄만 저장본 후보 **뒤**에 싣는다(R17-H2).
         *([*([messages.msg("resume_principle_intro", lang, count=len(principle_items)),
+              messages.msg("resume_principle_before_omitted", lang, detail_path=detail_path),
               _defuse_block_markers("\n".join(principle_items))] if principle_items else []),
            *([ledger_candidates] if ledger_candidates else []),
            ""] if principle_items or ledger_candidates else []),
@@ -1239,50 +1279,228 @@ def _standing_demoted(front: dict) -> bool:
     return bool(recorded & _STANDING_TAINT_CODES)
 
 
-def _carry_standing(tdir, prev: str | None, new_ids: set[str],
-                    killed: set[str]) -> tuple[list[str], list[dict]]:
-    """직전 저장본의 `Standing Directives` 항목을 **CLI 가 자동 승계**한다.
-
-    자동압축 분석(2026-08-18)에서 가져온 원칙이다 — 압축 프롬프트 3종이 전부 보안 지시를
-    「축자 그대로, 압축 후에도 효력이 살게」 보존한다. 여기서는 보안에 한정하지 않고
-    사용자가 강조한 규칙 전반으로 넓혔다. 승계는 어댑터가 아니라 CLI 가 한다 — 어댑터에게
-    맡기면 옮겨 적다 빠뜨리는 그 사고(발화 대장이 막은 것)가 규율에서 재발한다.
-
-    빠지는 것 둘뿐: ⓐ 이번 저장이 같은 ID 를 다시 선언(새 판이 이긴다)
-    ⓑ 이번 저장의 관계 토큰이 죽였다(REVERSES/SUPERSEDES/ABANDONS/RETRIES).
-
-    **직전 본문을 못 읽으면 조용히 빈 목록을 내지 않는다.** 그러면 관계 토큰 없이 규율
-    전체가 새 정본에서 사라지고, 위 두 조건이 통째로 우회된다(외부 리뷰 지적). 소리 나게
-    막고 사용자가 판단하게 한다.
-    """
+def _inspect_prev_standing(tdir, prev: str | None) -> tuple[dict | None, list[tuple[str, str]], list[dict]]:
+    """직전 저장본의 frontmatter 와 `Standing Directives` 항목 목록을 한 번에 읽는다."""
     if not prev:
-        return [], []
+        return None, [], []
     prev_path = tdir / prev
     try:
         prev_body = prev_path.read_text(encoding="utf-8")
     except (OSError, UnicodeError):
         # 디코딩 실패도 **읽기 실패다.** `OSError` 만 잡으면 깨진 바이트를 만난 저장이
         # 승계 실패 결과 대신 `cmd_save` 전체를 예외로 끝낸다(외부 리뷰 지적).
-        return [], [{"code": "standing_carry_failed", "uid": prev,
-                     "found": "직전 본문을 읽지 못해 상시 규율 승계를 보증할 수 없다"}]
+        return None, [], [{"code": "standing_carry_failed", "uid": prev,
+                           "found": "직전 본문을 읽지 못해 상시 규율 승계를 보증할 수 없다"}]
     front, _ = detail.parse_frontmatter(prev_body)
     block = detail.extract_section_block(prev_body, "Standing Directives")
-    items = _split_rendered_items(block)
-    if _standing_demoted(front):
+    return front, _split_rendered_items(block), []
+
+
+def _carry_standing_from_items(prev: str | None, front: dict | None,
+                               items: list[tuple[str, str]], read_problems: list[dict],
+                               new_ids: set[str], killed: set[str],
+                               excluded: set[str] = frozenset()) -> tuple[list[str], list[dict]]:
+    """직전 저장본의 `Standing Directives` 항목을 **CLI 가 자동 승계**한다.
+
+    빠지는 것: ⓐ 이번 저장이 같은 ID 를 다시 선언(새 판이 이긴다)
+    ⓑ 이번 저장의 관계 토큰이 죽였다(REVERSES/SUPERSEDES/ABANDONS/RETRIES)
+    ⓒ 사용자 발화 확인 기록과 확인 문서 대조를 통과한 승계 제외 항목.
+
+    **직전 본문을 못 읽으면 조용히 빈 목록을 내지 않는다.** 소리 나게 막고 사용자가 판단하게 한다.
+    """
+    if not prev:
+        return [], []
+    if read_problems:
+        return [], list(read_problems)
+    retired = killed | set(excluded)
+    if front is not None and _standing_demoted(front):
         # **복구 경로가 있어야 한다.** 오염된 항목을 이번 판이 전부 유효하게 재선언했으면
-        # 승계할 것이 없으므로 막을 이유도 없다. 이 검사가 `new_ids` 보다 먼저 반환하던
-        # 탓에, 오류 메시지가 요구하는 「재선언」이 정상 경로에서 불가능했다(기획 §7.3).
-        leftover = [i for i, _ in items if i and i not in new_ids and i not in killed]
+        # 승계할 것이 없으므로 막을 이유도 없다.
+        leftover = [i for i, _ in items if i and i not in new_ids and i not in retired]
         if leftover:
             return [], [{"code": "standing_carry_demoted", "uid": prev,
                          "found": f"직전 저장본의 상시 규율이 강등 상태다 — "
                                   f"재선언해야 승계된다: {', '.join(leftover)}"}]
         return [], []
-    carried = []
-    for item_id, text in items:
-        if item_id and item_id not in new_ids and item_id not in killed:
-            carried.append(text)
+    carried = [text for item_id, text in items
+               if item_id and item_id not in new_ids and item_id not in retired]
     return carried, []
+
+
+def _evaluate_standing_exclusions(
+    raw_exclusions: object, *, root: str, project_name: str, topic: str,
+    prev: str | None, prev_front: dict | None, prev_items: list[tuple[str, str]],
+    prev_read_problems: list[dict], new_ids: set[str],
+) -> tuple[set[str], list[dict], dict]:
+    """사용자 확인 기반 상시 규율 승계 제외 요청을 검증한다.
+
+    부적격 요청은 저장 자체를 죽이지 않고 해당 제외만 미적용 처리해 직전 규율을 보존하며,
+    요청 항목별 미적용 사유를 반환한다.
+    """
+    if not isinstance(raw_exclusions, list):
+        rej = {"index": 0, "id": None, "applied": False, "reason": "malformed_request"}
+        return set(), [], {"excluded_ids": [], "applied": [], "rejected": [rej], "results": [rej]}
+
+    id_counts: dict[str, int] = {}
+    for entry in raw_exclusions:
+        if isinstance(entry, dict) and isinstance(entry.get("id"), str):
+            cand_id = entry["id"].strip()
+            if detail.STANDING_FULL_ID_RE.fullmatch(cand_id):
+                id_counts[cand_id] = id_counts.get(cand_id, 0) + 1
+
+    prev_unavailable = bool(prev_read_problems) or (
+        prev_front is not None and _standing_demoted(prev_front)
+    )
+    prev_ids = {item_id for item_id, _ in prev_items if item_id}
+    doc_cache: dict[str, tuple[dict[str, dict] | None, str | None]] = {}
+
+    def _load_doc(doc_raw: str) -> tuple[dict[str, dict] | None, str | None]:
+        if doc_raw in doc_cache:
+            return doc_cache[doc_raw]
+        try:
+            expanded = os.path.expanduser(doc_raw)
+            candidate = Path(expanded)
+            if not candidate.is_absolute():
+                candidate = Path(root) / candidate
+            if not candidate.is_file():
+                doc_cache[doc_raw] = (None, "document_unreadable")
+                return doc_cache[doc_raw]
+            text = candidate.read_text(encoding="utf-8-sig")
+        except (OSError, UnicodeError, ValueError):
+            doc_cache[doc_raw] = (None, "document_unreadable")
+            return doc_cache[doc_raw]
+        doc_cache[doc_raw] = detail.parse_standing_confirmation_doc(text)
+        return doc_cache[doc_raw]
+
+    excluded_ids: set[str] = set()
+    applied_records: list[dict] = []
+    rejected: list[dict] = []
+    results: list[dict] = []
+    required_keys = ("project", "topic", "target_body", "id", "utterance", "utterance_at", "document")
+
+    for index, entry in enumerate(raw_exclusions):
+        if not isinstance(entry, dict):
+            res = {"index": index, "id": None, "applied": False, "reason": "malformed_entry"}
+            rejected.append(res)
+            results.append(res)
+            continue
+
+        raw_id_val = entry.get("id")
+        display_id = raw_id_val.strip() if isinstance(raw_id_val, str) and raw_id_val.strip() else None
+
+        if any(not isinstance(entry.get(k), str) or not entry[k].strip() for k in required_keys):
+            res = {"index": index, "id": display_id, "applied": False, "reason": "missing_field"}
+            rejected.append(res)
+            results.append(res)
+            continue
+
+        req_project = entry["project"].strip()
+        req_topic = entry["topic"].strip()
+        req_target_raw = entry["target_body"].strip()
+        req_id = entry["id"].strip()
+        req_utterance = entry["utterance"].replace("\r\n", "\n")
+        req_utterance_at = entry["utterance_at"].strip()
+        req_document = detail.sanitize_line(entry["document"].strip())
+        req_session_raw = entry.get("session_id")
+        if req_session_raw is not None and not isinstance(req_session_raw, str):
+            res = {"index": index, "id": req_id, "applied": False, "reason": "malformed_entry"}
+            rejected.append(res)
+            results.append(res)
+            continue
+        req_session = detail.sanitize_line(req_session_raw) if req_session_raw else ""
+
+        def _reject(reason: str) -> None:
+            item = {"index": index, "id": req_id, "applied": False, "reason": reason}
+            rejected.append(item)
+            results.append(item)
+
+        if not detail.CONFIRMATION_TS_RE.fullmatch(req_utterance_at):
+            _reject("ambiguous_timestamp")
+            continue
+        if not detail.STANDING_FULL_ID_RE.fullmatch(req_id):
+            _reject("ambiguous_id")
+            continue
+        if id_counts.get(req_id, 0) > 1:
+            _reject("duplicate_id")
+            continue
+        if req_project != project_name:
+            _reject("project_mismatch")
+            continue
+        if req_topic != topic:
+            _reject("topic_mismatch")
+            continue
+
+        norm_target, target_err = detail.normalize_target_body(req_target_raw, topic)
+        if target_err or not prev or norm_target != prev:
+            _reject("target_body_mismatch")
+            continue
+        if prev_unavailable:
+            _reject("carry_unavailable")
+            continue
+        if req_id not in prev_ids:
+            _reject("unknown_id")
+            continue
+        if (req_id in new_ids
+                or detail.fold_legacy_decision_id(req_id, project_name, topic) in new_ids):
+            _reject("redeclared_in_save")
+            continue
+
+        doc_items, doc_err = _load_doc(entry["document"].strip())
+        if doc_err:
+            _reject(doc_err)
+            continue
+        assert doc_items is not None
+        doc_rec = doc_items.get(req_id)
+        if doc_rec is None:
+            _reject("not_in_confirmation_document")
+            continue
+        if doc_rec["decision"] == "ambiguous":
+            _reject("ambiguous_confirmation")
+            continue
+        if doc_rec["decision"] != "exclude":
+            _reject("not_confirmed_for_exclusion")
+            continue
+
+        doc_norm_target, doc_target_err = detail.normalize_target_body(
+            doc_rec["target_body"], doc_rec["topic"]
+        )
+        session_conflict = bool(
+            req_session and doc_rec["session_id"] and req_session != doc_rec["session_id"]
+        )
+        if (doc_target_err
+                or doc_rec["project"] != project_name
+                or doc_rec["topic"] != topic
+                or doc_norm_target != prev
+                or doc_rec["utterance"] != req_utterance
+                or doc_rec["utterance_at"] != req_utterance_at
+                or session_conflict):
+            _reject("document_mismatch")
+            continue
+
+        record = {
+            "project": project_name,
+            "topic": topic,
+            "target_body": prev,
+            "id": req_id,
+            "utterance": req_utterance,
+            "utterance_at": req_utterance_at,
+            "document": req_document,
+        }
+        effective_session = req_session or doc_rec["session_id"]
+        if effective_session:
+            record["session_id"] = effective_session
+
+        excluded_ids.add(req_id)
+        applied_records.append(record)
+        results.append({"index": index, "id": req_id, "applied": True, "reason": "applied"})
+
+    summary = {
+        "excluded_ids": [r["id"] for r in applied_records],
+        "applied": applied_records,
+        "rejected": rejected,
+        "results": results,
+    }
+    return excluded_ids, applied_records, summary
 
 
 def _check_decisions(sections: dict, project: str, topic: str,
@@ -1779,8 +1997,28 @@ def cmd_save(payload: dict, cwd: str, global_root: str | None = None) -> dict:
     killed = {r["target"] for e in authorized
               for r in (e.get("relations") or [])
               if r.get("token") in detail.RELATION_KILLS}
-    carried, carry_problems = _carry_standing(
-        tdir, prev, {e["id"] for e in standing_rows}, killed)
+    new_standing_ids = {e["id"] for e in standing_rows}
+    prev_front, prev_items, prev_read_problems = _inspect_prev_standing(tdir, prev)
+    exclusion_summary: dict | None = None
+    excluded_ids: set[str] = set()
+    if payload.get("standing_exclusions") is not None:
+        excluded_ids, applied_exclusions, exclusion_summary = _evaluate_standing_exclusions(
+            payload.get("standing_exclusions"),
+            root=root, project_name=name, topic=topic,
+            prev=prev, prev_front=prev_front, prev_items=prev_items,
+            prev_read_problems=prev_read_problems, new_ids=new_standing_ids,
+        )
+        if applied_exclusions:
+            meta["standing_exclusions"] = applied_exclusions
+        for rej in exclusion_summary["rejected"]:
+            warnings.append(messages.msg(
+                "warn_standing_exclusion_rejected", lang,
+                index=rej["index"], item_id=rej["id"] or "(none)", reason=rej["reason"],
+            ))
+    carried, carry_problems = _carry_standing_from_items(
+        prev, prev_front, prev_items, prev_read_problems,
+        new_standing_ids, killed, excluded_ids,
+    )
     standing_problems += carry_problems
     # **어댑터가 넘긴 산문을 그대로 싣지 않는다.** 이 절은 항상 구조화 입력에서 렌더한다 —
     # `sections.standing` 에 마크다운을 직접 넣어 출처 검사(`standing_source_missing`)와
@@ -1983,6 +2221,7 @@ def cmd_save(payload: dict, cwd: str, global_root: str | None = None) -> dict:
         pre_conflict_warnings = list(warnings)
         warnings.append(messages.msg("warn_concurrent_save", lang))
         return _result("save", root, name, project_id, warnings, {
+            **({"standing_exclusions": exclusion_summary} if exclusion_summary is not None else {}),
             "topic": topic,
             "status": status_val,
             "summary": summary,
@@ -2047,6 +2286,7 @@ def cmd_save(payload: dict, cwd: str, global_root: str | None = None) -> dict:
     return _result("save", root, name, project_id, warnings, {
         # 낙서장을 켠 토픽의 보관 결과만 싣는다 — 켜지 않은 프로젝트의 결과는 키까지 그대로다.
         **({"scratchpad": scratchpad_info} if scratchpad_info is not None else {}),
+        **({"standing_exclusions": exclusion_summary} if exclusion_summary is not None else {}),
         "topic": topic,
         "status": status_val,
         "summary": summary,
@@ -2666,13 +2906,61 @@ _MUST_READ_END = "<!-- /handoff:must-read -->"
 _MUST_READ_ISO_WEEK = "<ISO 주>"
 
 
+#: 필독 문서 안의 덜어내기 표지(R18 S3·S4). 표지는 문서 주인이 단다 — 없으면 전문 그대로다.
+_CORE_BEGIN_RE = re.compile(r"(?m)^[ \t]*<!--\s*handoff:core\s*-->[ \t]*$")
+_CORE_END_RE = re.compile(r"(?m)^[ \t]*<!--\s*/handoff:core\s*-->[ \t]*$")
+_OPEN_TITLES_RE = re.compile(r"(?m)^[ \t]*<!--\s*handoff:open-titles\s*-->[ \t]*$")
+_OPEN_TITLE_LINE_RE = re.compile(r"^- \[ \] \*\*.+?\*\*")
+
+
+def _trim_must_read_doc(doc: str, raw: str, lang: str) -> str:
+    """표지가 있는 필독 문서만 덜어 싣는다. 표지가 없거나 어긋나면 **전문**이다(조용히 비우지 않는다).
+
+    - `<!-- handoff:core -->`…`<!-- /handoff:core -->`: 그 구간 + 구간 밖 `## ` 제목·경로 한 줄. 닫는 표지가
+      없거나 시작·닫힘이 둘 이상·짝 불일치·닫힘이 앞서면 전문 + 경고 한 줄.
+    - `<!-- handoff:open-titles -->`: `> ## ` 소제목과 `- [ ] **제목**` 만 + 개수·경로 한 줄(표지가 둘 이상이면 전문 + 경고). 둘 다 있으면 core 가 먼저다.
+    """
+    begins, ends = list(_CORE_BEGIN_RE.finditer(doc)), list(_CORE_END_RE.finditer(doc))
+    if begins or ends:
+        if len(begins) == 1 and not ends:
+            return doc.rstrip("\n") + "\n" + messages.msg("resume_must_read_core_unclosed", lang, path=raw)
+        if len(begins) != 1 or len(ends) != 1 or ends[0].start() < begins[0].end():
+            # 표지가 둘 이상이거나 짝이 안 맞으면 어느 구간이 핵심인지 모른다 — 덜지 않고 전문 + 경고.
+            return doc.rstrip("\n") + "\n" + messages.msg("resume_must_read_marker_mismatch", lang,
+                                                             marker="handoff:core", path=raw)
+        begin, end = begins[0], ends[0]
+        core = doc[begin.end():end.start()].strip()
+        if core:
+            outside = doc[:begin.start()] + "\n" + doc[end.end():]
+            titles = re.findall(r"(?m)^## +(.+?)\s*$", outside)
+            return core + "\n\n" + messages.msg("resume_must_read_core_titles", lang, path=raw,
+                                                 titles=" · ".join(titles) if titles
+                                                 else messages.msg("resume_none", lang))
+        return doc
+    if len(_OPEN_TITLES_RE.findall(doc)) > 1:  # open-titles 는 닫는 표지가 없다 — 둘 이상이 곧 어긋남
+        return doc.rstrip("\n") + "\n" + messages.msg("resume_must_read_marker_mismatch", lang,
+                                                         marker="handoff:open-titles", path=raw)
+    if _OPEN_TITLES_RE.search(doc):
+        kept, opened = [], 0
+        for line in doc.split("\n"):
+            if line.startswith("> ## "):
+                kept.append(line.rstrip())
+            elif (m := _OPEN_TITLE_LINE_RE.match(line)):
+                kept.append(m.group(0))
+                opened += 1
+        if opened:
+            return "\n".join(kept) + "\n\n" + messages.msg("resume_must_read_open_titles", lang,
+                                                              count=opened, path=raw)
+    return doc
+
+
 def _must_read_parts(constraints: str, topic: str, root: str,
                      lang: str) -> list[tuple[str, str, bool]]:
     """재개 때 원본에서 읽은 필독 — `(라벨, 글, 전문인가)` 목록. 선언이 없거나 토픽이 대상이 아니면 빈 목록.
 
     셋째 값은 대장 구간이 아니라 그 구간이 가리키는 문서를 원본에서 읽어 실은 부품이다(R16-H3 S1).
 
-    통솔 판별을 작업 식별자로 하지 않는다 — 전체 통솔 재개의 작업 식별자는 `미상` 이다(R16 §4-c).
+    통솔 판별을 작업 식별자로 하지 않는다 — 통솔 재개의 작업 식별자는 `미상` 일 수 있다.
     읽지 못한 것은 조용히 빼지 않고 경로와 이유를 한 줄로 남긴다(A2). 라벨이 빈 항목이 그 줄이다.
     """
     decl = _MUST_READ_DECL.search(constraints or "")
@@ -2712,7 +3000,8 @@ def _must_read_parts(constraints: str, topic: str, root: str,
                              for p in re.findall(r"`([^`\r\n]+\.md)`", region)):
         doc, reason = read(raw)
         parts.append(unreadable(raw, reason) if doc is None else
-                     (messages.msg("resume_source_must_read_doc", lang, path=raw), doc, True))
+                     (messages.msg("resume_source_must_read_doc", lang, path=raw),
+                      _trim_must_read_doc(doc, raw, lang), True))
     return parts
 
 
@@ -3024,6 +3313,67 @@ def _json_list(value) -> list[str]:
     return [str(v) for v in parsed] if isinstance(parsed, list) else []
 
 
+#: 재개 출력 예산 상한 — 62 KiB(63,488 B, Windows stdout CRLF 기준, R18 F1 확정).
+_RESUME_BUDGET_BYTES = 63488
+
+
+def _budget_resume_dialogue(text: str, lang: str) -> str:
+    """62 KiB(63,488바이트)를 넘으면 오래된 조수, 그다음 다른 세션을 뺀다. 필수·사용자 원문·원칙 후보는 보존한다."""
+    start = '[' + messages.msg('resume_source_dialogue', lang) + ']'
+    end = messages.msg('resume_block_observation', lang)
+    def size(value):
+        # Windows stdout의 CRLF와 print가 덧붙이는 끝 줄바꿈을 포함한다.
+        return len(value.encode('utf-8')) + value.count('\n') + 2
+    if size(text) <= _RESUME_BUDGET_BYTES:
+        return text
+    warning = messages.msg('resume_budget_exceeded', lang) + '\n'
+    all_lines = text.splitlines(keepends=True)
+    history = messages.msg('resume_block_history', lang)
+    histories = [i for i, line in enumerate(all_lines) if line.rstrip('\r\n') == history]
+    ends = [i for i, line in enumerate(all_lines) if line.rstrip('\r\n') == end]
+    if len(histories) != 1 or len(ends) != 1 or histories[0] >= ends[0]:
+        return messages.msg('resume_budget_boundary_unknown', lang) + '\n' + text
+    starts = [i for i in range(histories[0] + 1, ends[0]) if all_lines[i].rstrip('\r\n') == start]
+    if not starts:
+        # 블록 3~4 경계는 정상이나 대화 꼬리가 아예 없어 줄일 대상이 없으므로 필수 내용 초과 경고다.
+        return warning + text
+    position = starts[-1]
+    head = ''.join(all_lines[:position])
+    middle = ''.join(all_lines[position + 1:ends[0]])
+    rest = ''.join(all_lines[ends[0] + 1:])
+    start += '\n'
+    end += '\n'
+    lines = middle.splitlines(keepends=True)
+    removed = 0
+    def notice_for(count):
+        return '\n' + messages.msg('resume_budget_omitted', lang, count=count) + '\n'
+    for target in (detail.DIALOGUE_ASSISTANT_LIMIT, detail.DIALOGUE_PEER_FIRST_LINE):
+        i = 0
+        while i < len(lines):
+            if removed and size(head + start + notice_for(removed) + ''.join(lines) + end + rest) <= _RESUME_BUDGET_BYTES:
+                break
+            label = lines[i].rstrip('\r\n')
+            if detail._dialogue_label_limit(label) != target:
+                i += 1
+                continue
+            j = i + 1
+            while j < len(lines) and lines[j].startswith('>'):
+                j += 1
+            if j == i + 1:
+                i += 1
+                continue
+            if j < len(lines) and detail._truncated_total(lines[j].rstrip('\r\n')) is not None:
+                j += 1
+            if j < len(lines) and lines[j].strip() == '':
+                j += 1
+            del lines[i:j]
+            removed += 1
+    if removed:
+        lines.insert(0, notice_for(removed))
+    result = head + start + ''.join(lines) + end + rest
+    return warning + result if size(result) > _RESUME_BUDGET_BYTES else result
+
+
 def cmd_resume(cwd: str, topic: str, root: str | None = None) -> dict:
     resolved = repo.resolve_root(cwd, root)
     name = repo.project_name(resolved)
@@ -3157,6 +3507,12 @@ def cmd_resume(cwd: str, topic: str, root: str | None = None) -> dict:
         if pointers:
             standing_items.append(messages.msg("resume_standing_pointers_omitted", lang,
                                                count=pointers))
+        # 해석(비권위) 줄은 필독 원칙이 실린 재개에서만 뺀다 — 사용자 원문이 권한이고 해석은 저장한
+        # 모델의 말이다(R18 S2). 저장본 `Standing Directives` 에는 그대로 있다.
+        standing_items, readings = _drop_standing_readings(standing_items)
+        if readings:
+            standing_items.append(messages.msg("resume_standing_readings_omitted", lang,
+                                               count=readings, detail_path=_rel(resolved, body_path)))
     standing_block = "" if standing_demoted else "\n".join(standing_items)
     intent_block = detail.extract_section_block(body, "Intent And Purpose")
     recap_block = detail.extract_section_block(body, "Session Recap")
@@ -3172,10 +3528,12 @@ def cmd_resume(cwd: str, topic: str, root: str | None = None) -> dict:
     saved_git = (f"{front.get('git_branch')} / {front.get('git_commit')} / "
                  f"dirty={front.get('git_dirty')}")
 
-    return _result("resume", resolved, name, repo.read_project_id(resolved), warnings, {
+    saved_exclusions = detail.parse_standing_exclusions(front)
+    result = _result("resume", resolved, name, repo.read_project_id(resolved), warnings, {
         "found": True,
         "broken": False,
         "detail_path": _rel(resolved, body_path),
+        **({"standing_exclusions": saved_exclusions} if saved_exclusions else {}),
         "status": front.get("status"),
         "git_drift": drift,
         "format_generation": format_generation,
@@ -3204,10 +3562,13 @@ def cmd_resume(cwd: str, topic: str, root: str | None = None) -> dict:
             state_relation=live_relation, live_changed_paths=live_paths,
             trust_markers=trust_markers, constraint_paths=_constraint_paths(active_constraints),
             must_read=must_read, first_steps=_first_steps(tdir, resolved, lang),
-            principle_items=[text for _, text in principles.open_items(body)],
+            principle_items=[principles.without_before_lines(text)
+                             for _, text in principles.open_items(body)],
             ledger_candidates=_ledger_candidates(resolved, lang),
             decisions_counted=principles_loaded),
     })
+    result["resume_directives"] = _budget_resume_dialogue(result["resume_directives"], lang)
+    return result
 
 
 def cmd_archive(cwd: str, topic: str, root: str | None = None) -> dict:

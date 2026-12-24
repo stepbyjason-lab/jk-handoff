@@ -14,11 +14,10 @@ python -m pip install -e .
 python .github/smoke.py
 ```
 
-스모크는 CLI 를 실제 서브프로세스로 불러 `save` → 본문 14헤딩 조립 → `resume` → `list`
+스모크는 CLI 를 실제 서브프로세스로 불러 `save` → 본문 절 조립 → `resume` → `list`
 왕복이 되는지 **산출물을 직접 단언**한다. 실패하면 비-0 으로 죽고 무엇이 어긋났는지 출력한다.
 
-Windows 에서는 cp949 로케일 때문에 CLI 의 JSON/유니코드 출력이 깨질 수 있다. 실행 전
-`PYTHONUTF8=1` 을 설정한다.
+CLI 는 표준 입출력을 UTF-8 로 고정하므로 Windows 에서도 따로 설정할 것이 없다.
 
 ```bash
 # bash
@@ -46,8 +45,8 @@ python .github/smoke.py
 - 어댑터(`claude/handoff.md`, `codex/handoff/SKILL.md`)를 수정할 때는 두 어댑터의 문구를
   동일하게 유지한다 — 저장 포맷(섹션 헤딩·순서·frontmatter 키)이 writer 와 무관하게 같아야
   하는 계약이며, 유지보수자 쪽 회귀 스위트가 이를 검증한다.
-- **PowerShell 에서 JSON 페이로드를 파이프로 넘기지 않는다.** PS 5.1 파이프가 UTF-8 BOM 을
-  끼워 넣는 경우가 있어(실측) 받는 쪽 파싱이 깨진다. `save --input <file>` 로 파일을 넘긴다.
+- **PowerShell 에서 JSON 페이로드를 파이프로 넘기지 않는다.** PS 5.1 파이프는 `$OutputEncoding`
+  설정에 따라 한글을 깨뜨릴 수 있다. `save --input <file>` 로 파일을 넘긴다.
 - 커밋 메시지는 간결하게, 무엇을 왜 바꿨는지 설명한다.
 
 ## 이슈

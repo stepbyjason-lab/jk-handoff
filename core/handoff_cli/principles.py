@@ -1,8 +1,8 @@
-"""원칙 후보(R17) — 사용자가 「앞으로 계속 지킬 규칙」으로 말한 발화를 저장본에 남긴다.
+"""원칙 후보(R17) — 사용자가 내린 판단의 원인을 찾아 「어떤 상황이면 어떻게 행동한다」로 쓴 것을 남긴다.
 
-**어느 발화가 후보인지는 저장하는 모델이 정한다.** 말투를 규칙으로 거르지 않는다. 코드가 맡는
-것은 셋이다: 원문과 바로 앞 조수 말을 전사에서 그대로 넣는 일, 출처가 사람 발화인지 재는 일,
-사용자가 답할 때까지 다음 저장본으로 이어 싣는 일.
+**무엇이 후보인지는 모델이 정한다**(기준은 `messages._PRINCIPLE_TEST_*`). 발화마다
+하나씩 올리지 않는다. 코드가 맡는 것은 셋이다: 원문과 바로 앞 조수 말을 전사에서 그대로 넣는 일, 출처가
+사람 발화인지 재는 일, 거르거나 사용자가 답할 때까지 다음 저장본으로 이어 싣는 일.
 
 **후보는 효력이 없다.** 상시 규율(`standing`)과 다르다 — 사용자가 확인해야 원칙이 되고, 원칙
 문서에 쓰는 일은 이 도구 밖이다(사용자 결정 D70). 이 모듈은 원칙 문서를 읽지도 쓰지도 않는다.
@@ -33,6 +33,16 @@ def open_items(body: str) -> list[tuple[str, str]]:
     block = detail.extract_section_block(body, HEADING)
     return [(_ITEM_ID_RE.match(part).group(1), part.rstrip())
             for part in _ITEM_START_RE.split(block)[1:]]
+
+
+#: 재개 화면에서 뺄 「앞 조수 말」 줄의 머리(R18 S1). 저장 언어와 재개 언어가 다를 수 있어 둘 다 건다.
+_BEFORE_PREFIXES = tuple("  " + messages.msg("principle_before", lang).split(":")[0].split("(")[0]
+                         for lang in ("ko", "en"))
+
+
+def without_before_lines(text: str) -> str:
+    """후보 글에서 「앞 조수 말」 줄만 뺀다(재개 화면용 — 저장본은 그대로). 원문 `>` 줄·문맥·원인·원칙 문장은 전부 보존한다."""
+    return "\n".join(line for line in text.split("\n") if not line.startswith(_BEFORE_PREFIXES))
 
 
 #: 직전 저장본을 못 읽은 저장은 번호를 **저장 시각**(이 시점부터의 초)에서 이어 매긴다. 못 읽은 저장본이
@@ -158,13 +168,14 @@ def _before_line(row: dict, lang: str) -> str:
             + before[-BEFORE_LIMIT:])
 
 
-def _render(pid: str, uids: list[str], rows: dict, context: str, text: str,
+def _render(pid: str, uids: list[str], rows: dict, context: str, cause: str, text: str,
             date: str, lang: str) -> str:
     out = [messages.msg("principle_head", lang, id=pid, uids=" · ".join(uids), date=date)]
     for uid in uids:
         out.append("  " + _before_line(rows[uid], lang))
         out += [f"  > {line}".rstrip() for line in rows[uid]["text"].splitlines()]
     out.append("  " + messages.msg("principle_context", lang) + context)
+    out.append("  " + messages.msg("principle_cause", lang) + cause)
     out.append("  " + messages.msg("principle_text", lang) + text)
     return "\n".join(out)
 
@@ -202,6 +213,26 @@ def build(payload: dict, manifest: list[dict], carried: Carried, date: str,
         closed_lines.append(messages.msg("principle_closed_line", lang, id=pid,
                                          uids=" · ".join(uids), result=result))
 
+    # 이어받은 세션이 기준에 안 맞아 거른 후보(R17-H3). 사용자 답이 없으므로 닫힘과 따로 적고, 원칙
+    # 문장과 이유를 남겨 사용자가 되짚을 수 있게 한다.
+    filtering, bad = _entries(payload, "principle_filtered")
+    problems += bad
+    for index, entry in enumerate(filtering):
+        label = f"principle_filtered[{index}]"
+        if not isinstance(entry, dict):
+            problems.append({"code": "principle_malformed", "uid": label, "found": "객체가 아니다"})
+            continue
+        pid = str(entry.get("id") or "").strip()
+        result = detail.sanitize_line(entry.get("result"))
+        if pid not in still_open:
+            problems.append({"code": "principle_close_unknown", "uid": label, "found": pid or "(빈 값)"})
+        elif not result:
+            problems.append({"code": "principle_result_missing", "uid": label,
+                             "found": "거른 이유 한 줄이 없다"})
+        else:
+            closed_lines.append(messages.msg("principle_filtered_line", lang, id=pid, result=result,
+                                             text=still_open.pop(pid).splitlines()[-1].strip()))
+
     fresh, bad = _entries(payload, "principle_candidates")
     problems += bad
     new_items = []
@@ -219,11 +250,15 @@ def build(payload: dict, manifest: list[dict], carried: Carried, date: str,
         if not context:
             bad.append({"code": "principle_context_missing", "uid": label,
                         "found": "context(무엇을 두고 한 말인가)가 없다"})
+        cause = detail.sanitize_line(entry.get("cause"))
+        if not cause:
+            bad.append({"code": "principle_cause_missing", "uid": label,
+                        "found": "cause(사용자가 그 판단을 내린 원인)가 없다"})
         if bad:
             problems += bad
             continue
         seq += 1
-        new_items.append(_render(f"P{seq}", uids, rows, context, text, date, lang))
+        new_items.append(_render(f"P{seq}", uids, rows, context, cause, text, date, lang))
 
     parts = closed_lines + list(still_open.values()) + new_items
     # 못 읽은 저장본은 되살릴 때까지 저장마다 절에 남는다.

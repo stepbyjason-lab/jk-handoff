@@ -76,7 +76,7 @@ def main(argv=None) -> int:
     p_find.add_argument("--root", default=None)
     p_find.add_argument("--keyword", required=True)
     p_find.add_argument("--global-scope", nargs="*", default=None,
-                        help="read-only 로 검색할 추가 루트들")
+                        help="read-only 로 검색할 루트들. 주면 현재 프로젝트 대신 이 루트들 아래의 .handoff/ 만 검색한다")
 
     p_resume = sub.add_parser("resume")
     p_resume.add_argument("--root", default=None)
@@ -117,15 +117,15 @@ def main(argv=None) -> int:
     p_utt.add_argument("--session", default=None,
                        help="저작 세션 id. Claude 형식이면 CLAUDE_CODE_SESSION_ID 가 이 값을 "
                             "이긴다(다르면 경고)")
-    p_utt.add_argument("--transcript", default=None, help="트랜스크립트 경로(정본). 없으면 유도")
+    p_utt.add_argument("--transcript", default=None, help="트랜스크립트 경로(정본). claude 형식만 없으면 유도하고, codex 형식은 반드시 넘긴다")
     p_utt.add_argument("--topic", default=None,
-                       help="주면 그 토픽의 직전 저장본 이후만 (한 세션 두 번째 저장)")
+                       help="직전 저장본을 찾을 토픽. 같은 세션의 재저장이거나 --delta 면 그 이후만 낸다")
     p_utt.add_argument("--since", default=None, help="ISO8601. --topic 유도보다 우선")
     # 범위를 사용자가 못박는다. 플래그가 있으면 기존 저장본이 있든 없든 그대로 실행한다 —
     # 「중복인가」를 모델이 추론하다 저장을 거부한 사고가 있었다(2026-08-17).
     g_scope = p_utt.add_mutually_exclusive_group()
     g_scope.add_argument("--delta", dest="scope", action="store_const", const="delta",
-                         help="직전 저장 이후만. 직전 저장이 다른 세션이어도 강제한다")
+                         help="직전 저장 이후만. 직전 저장이 다른 세션이어도 강제한다 (--topic 이 있어야 직전 저장을 찾는다)")
     g_scope.add_argument("--full", dest="scope", action="store_const", const="full",
                          help="세션 전체. 직전 저장이 있어도 무시하고 1번부터 다시 센다")
     p_utt.set_defaults(scope="auto")

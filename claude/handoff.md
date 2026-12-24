@@ -1,6 +1,6 @@
 ---
 description: 세션 핸드오프 - 프로젝트 안에 상세 정본을 저장하고 글로벌 진행상황 인덱스를 갱신하며, 다음 세션·다른 머신에서 안전하게 이어간다.
-version: 0.6.0
+version: 0.7.0
 model: sonnet
 ---
 
@@ -66,11 +66,11 @@ import 가능해져 PYTHONPATH 없이 `python -m handoff_cli` 가 동작한다.)
 /handoff list                         # 현재 프로젝트 토픽 목록(LATEST 스캔)
 /handoff list --all                   # archived 포함
 /handoff find <keyword>               # 현재 프로젝트 검색 → find --keyword <k>
-/handoff find --global <keyword>      # 등록된 프로젝트 루트 read-only 검색 → find --global-scope <root>...
+/handoff find --global <keyword>      # 지정한 루트들 read-only 검색 → find --global-scope <root>...
 /handoff resume <topic>               # 최신 상태 로드 → resume --topic <t>
 /handoff archive <topic>              # archived/ 로 이동 → archive --topic <t>
 /handoff decisions [--id <ID>] [--all]  # 결정 색인 — ID 하나로 그 결정의 일생(생사·관계·체인). 읽기 전용
-/handoff negative [--all]             # 부정 색인 — 실패·폐기·죽은 결정만. 「이거 해봤나?」 (읽기 전용)
+/handoff negative [--all]             # 부정 색인 — 실패한 시도·안 해본 것·사고·죽은 결정. 「이거 해봤나?」 (읽기 전용)
 /handoff --root <path> <mode...>      # git 루트가 아닌 명시 루트 사용 (위 CLI 커맨드는 모두 python -m handoff_cli --cwd <cwd> 접두)
 ```
 
@@ -102,19 +102,20 @@ CLI 결과의 `warnings` 배열을 **빠짐없이 사용자에게 보고**한다
 
 ## Main Entry (`/handoff`)
 
-`python -m handoff_cli list` 로 active 토픽을 스캔해 보여주고(파일 수정 없음), 현재 세션
-수정 파일·`cwd`·사용자 주제로 토픽을 제안한다. CLI 출력의 `project_root`/`handoff store` 를
-첫 줄에 보고: `project root: <absolute path>` / `handoff store: <project root>/.handoff/`.
+`python -m handoff_cli list` 로 보관하지 않은 토픽을 상태와 함께 보여주고(파일 수정 없음), 현재 세션
+수정 파일·`cwd`·사용자 주제로 토픽을 제안한다. CLI 출력의 `project_root` 를 첫 줄에 보고:
+`project root: <absolute path>` / `handoff store: <project root>/.handoff/`.
 
 ## Save (`/handoff save` 또는 `/handoff <topic>`)
 
 1. 루트를 결정·보고한다(CLI `project_root`).
-2. 토픽을 검증한다(CLI 가 한글·소문자정규화·traversal 거부).
+2. 토픽을 검증한다(CLI 는 한글을 허용하고, 영문은 소문자로 바꾸며, 경로 탈출 문자는 거부한다).
 3. **「발화 대장 획득」을 먼저 실행한다** — 다른 절을 쓰기 전이다(순서가 뒤집히면 기억으로 쓰고
    대장으로 사후 정당화하게 된다).
 4. 대장을 근거로 절 내용(아래 Body Template 의 `sections.*`)과 `status` 를 판단해 JSON 페이로드를 만든다. 대장을 얻었으면
    `transcript_format`·`covers_from` 을 함께 넣는다(`session_id` 는 넣지 않는다 — CLI 가
    런타임에서 읽는다. `transcript` 는 명시 경로가 있을 때만).
+   (`covers_from` 에는 `utterances` 출력의 `since` 값을 그대로 넣는다. `null` 이면 `null` 이다.)
 5. CLI `save` 를 호출한다. CLI 가 수행: `.project-id` 생성(save 경로에서만)/읽기 · git
    branch·full commit·dirty·시각 실측 · 상세 본문 저장(기존 파일 덮어쓰지 않음, 원자교체) ·
    `LATEST.md`·`INDEX.md` 재생성 · 글로벌 CURRENT.md 를 전 active 토픽 집계로 재생성
@@ -130,28 +131,29 @@ CLI 결과의 `warnings` 배열을 **빠짐없이 사용자에게 보고**한다
 머신에서 이어갈 수 있어야 한다. 저장 전 아래를 대화 맥락에서 **채우거나 — 없으면 사용자에게
 묻는다**(빈칸 boilerplate 채우기 금지):
 
-1. **현재 목표** → `summary`; **왜 이 방향인지**(대안 대비, Chair 추론) → `## Unapproved Proposals`
+1. **현재 목표** → `summary`; **왜 이 방향인지**(대안 대비, Chair 추론) → `## Unapproved Proposals`(`decisions` 배열의 `source: []` 항목으로 넣는다)
 2. **완료 / 미완료** → `## Done` / `## Open`. 완료 항목은 가능한 한 **확인 증거**를 함께 적는다
    (예: `— 확인: 테스트 통과`) — 증거 없으면 Done 대신 Open/Not Tried 로.
 3. **다음 한 행동** → `## Exact Next Step`(구체적·즉시 실행 가능. 모호하면 묻기). 지금 할 일에 걸린 결정이 있으면 그 결정 ID 를
    `Exact Next Step`·`Open` 에 함께 적는다 — 필독 원칙 문서가 실린 재개는 결정 목록을 싣지 않는다(R16-H3)
 4. **블로커** → `## Blockers And Questions`(없으면 "현재 블로커 없음.")
 5. **검증 상태** → `## Verification`(완료 항목을 **무엇으로** 확인했는지 명시 / 미검증)
-6. **관련 결정** → 장기 기억 도구에 기록했으면 `## Unapproved Proposals` 에 포인터와 근거 명시
+6. **관련 결정** → 장기 기억 도구에 기록했으면 `## Unapproved Proposals` 에 포인터와 근거 명시(`decisions` 배열의 `source: []` 항목)
 7. **유망하나 아직 안 해본 접근** → `## Not Tried Yet`
 
 ### Decisions / Unapproved Proposals 규율
 
-1. `sections.decisions` 는 사용자 발화 원문 인용만. D-3 경계를 따른다.
-2. `sections.unapproved` 에 Chair 가 정한 것과 **근거**를 함께 적는다.
+1. 결정은 `decisions` 배열로 넘긴다. 사용자 발화가 근거이면 그 UID 를 `source` 에 적는다. D-3 경계를 따른다.
+2. Chair 가 정한 것은 같은 배열에 `source: []` 와 `interpretation`(근거 포함)으로 넣는다. 배열이 있으면 CLI 가 `## Decisions` 와
+   `## Unapproved Proposals` 를 배열로 만들고, `sections.decisions`·`sections.unapproved` 에 직접 쓴 글은 버린다.
 3. `## Open` 각 항목에 **완료 조건**을 반증 가능한 문장으로. "즉시 적용한다" 류는 무효.
 4. 저장 전, 이번 대화에서 사용자가 답한 질문을 훑어 답이 `Decisions` 에 원문으로 들어갔는지 확인한다.
-5. **Resume 시 두 절을 반드시 읽고 보고에 반영한다** — `## Decisions` 는 사용자 확정 원문으로
-   그대로 존중하고, `## Unapproved Proposals` 는 미승인이므로 실행 전 사용자에게 확인한다.
+5. **재개 출력에는 `## Decisions` 를 추린 것만 실리고 `## Unapproved Proposals` 는 실리지 않는다.** 미승인 제안이 필요하면
+   저장본에서 그 절을 열고, 실행하기 전에 사용자에게 확인한다.
 
 **`summary` 한 줄은 항상 실질적으로 채운다** — 글로벌 CURRENT.md 인덱스가 `summary` +
 `## Exact Next Step`·`## Blockers And Questions` 첫 줄을 뽑아 "지금 뭐/다음 뭐/막힌 것"을
-보여주므로, 비면 인덱스가 "(요약 없음)" 으로 빈약해져 다른 머신에서 상황 파악이 안 된다.
+보여주므로, 비면 토픽 이름이 요약 자리에 들어가고 저장 경고가 나서, 인덱스만 보고는 상황을 알 수 없다.
 
 ### 자동 토픽 결정 트리
 
@@ -166,7 +168,8 @@ CLI 결과의 `warnings` 배열을 **빠짐없이 사용자에게 보고**한다
 파일명과 같은 축). 앱 세션(`CLAUDE_CODE_HOST_SESSION_ID`, `local_…`)과 훅이 찍는 값은 다른
 축이다. 그래서 `--session` 은 넘기지 않는다 — 넘긴 값이 그와 다르면 CLI 는 그 값을 쓰지 않고
 경고에 두 값을 함께 남기며, 그 경고는 그대로 보고한다. 트랜스크립트 경로는 CLI 가 `--cwd` 로
-유도하므로 넘기지 않아도 된다(`--transcript` 로 직접 주면 그 경로가 정본이다).
+유도하므로 보통 넘기지 않아도 된다(`--transcript` 로 직접 주면 그 경로가 정본이다). 경로에 `.` 이 있어 CLI 가
+전사를 못 찾으면 `--transcript` 로 넘긴다.
 
 ```bash
 python -m handoff_cli --cwd "$PWD" utterances \
@@ -219,15 +222,17 @@ python -m handoff_cli --cwd "$PWD" utterances \
   남는다. **사람이 친 발화가 아니므로 결정·상시 규율·Exact 의 출처가 될 수 없지만**,
   대장에 있으므로 처분은 해야 한다 — 작업 교환이면 무엇을 주고받았는지,
   이 저장본의 작업이 아니면 `없음` + 그 이유.
-- **텍스트 없이 이미지 같은 것만 보낸 입력도 처분 대상이다(R9-H2).** 지문이
+- **텍스트 없이 이미지 같은 것만 보낸 입력도 대장에 실리면 처분 대상이다(R9-H2).** Codex 입력과 Claude Code 에서
+  작업 중에 보낸 입력은 실리고, Claude Code 에서 보통 턴에 이미지만 보낸 입력은 실리지 않는다. 지문이
   `[텍스트 없는 입력 — local_image 1건]` 처럼 종류와 개수만 밝힌 자리표시로 실리고, 사람이
   보냈으면 사람 발화로 센다. **다만 인용할 원문이 없으므로 결정·상시 규율·Exact 의 출처가 될
   수 없다**(`decision_source_textless`·`standing_source_textless`·`exact_source_textless`) —
   그 이미지가 무엇을 정했는지는 뒤따른 텍스트 발화를 출처로 대거나, 처분 `note` 에 적는다.
 
-**CLI 가 거부하는 것 넷**: 처분 안 된 UID(`ledger_uid_missing`) · 목적지가 절 이름도 `없음` 도
+**CLI 가 거부하는 것 다섯**: 처분 안 된 UID(`ledger_uid_missing`) · 목적지가 절 이름도 `없음` 도
 아님(`ledger_bad_destination`) · **지목한 절이 실제로 비어 있음**(`ledger_empty_target`) ·
-절에 담았다면서 `note` 가 없음(`ledger_note_missing`).
+절에 담았다면서 `note` 가 없음(`ledger_note_missing`) ·
+`없음` 인데 이유(`note`)가 없음(`ledger_none_reason_missing`).
 
 #### 3. `없음` 은 「중요하지 않다」가 아니라 「남길 내용이 없다」다
 
@@ -294,18 +299,18 @@ python -m handoff_cli --cwd "$PWD" utterances \
 | **이전 것이 죽는다** | `REVERSES` | 정반대로 뒤집는다 |
 | | `SUPERSEDES` | 목적은 같고 방법을 갈아탄다 |
 | | `ABANDONS` | 대체 없이 접는다 |
+| | `RETRIES` | 앞이 실패해서 다른 방법으로 다시 |
 | **이전 것이 살아 있다** | `NARROWS` | 적용 범위를 줄인다 |
 | | `DEFERS` | 시점을 미룬다 |
 | | `TRANSFERS` | 소유를 옮긴다 |
 | | `CONFIRMS` | 여전히 유효함을 확인한다 |
-| **이전 것이 안 끝났다** | `RETRIES` | 앞이 실패해서 다른 방법으로 다시 |
-| | `CONTINUES` | 앞이 끝나 다음 단계로 |
+| **이전 것이 안 끝났다** | `CONTINUES` | 앞이 끝나 다음 단계로 |
 | | `SPLITS` | 하나를 여럿으로 쪼갠다 |
 | | `RESOLVES` | **목표를 실제로 달성해 체인을 닫는다** |
 
 - **새 결정 쪽에 적고 옛 문서는 건드리지 않는다.** 색인이 역방향을 파생한다.
-- `RESOLVES` 는 스레드 맨 위로 답을 끌어올린다 — 다섯 번 재시도한 목표도 조회하면
-  `[resolved by …]` 가 먼저 보여 끝까지 안 읽어도 답을 안다. **성공했으면 반드시 적는다.**
+- `RESOLVES` 를 달면 `decisions --id <ID>` 조회에서 닫힌 결정의 `state` 가 `resolved` 가 되고 `resolved_by` 에 닫은
+  결정 ID 가 나온다. **성공했으면 반드시 적는다.**
 - 닫힌 집합에 안 맞으면 `RELATES` + `note` 에 산문 한 줄. **토큰을 임의로 만들지 않는다.**
 
 > **사용자 선택을 네가 뒤집었으면 반드시 별도 항목이다.** 원래 결정의 `interpretation` 을
@@ -396,7 +401,7 @@ UID. **`source` 없는 상시 규율은 거부된다**(`standing_source_missing`
 
 - **승계는 CLI 가 한다. 다시 선언하지 마라** — 재저장 때 이전 저장본의 규율이 자동으로
   실려 온다. 네가 옮겨 적으면 빠뜨리는 그 사고(대장이 막은 것)가 규율에서 재발한다.
-- **폐기는 관계 토큰으로만**: 새 항목이 `REVERSES`/`SUPERSEDES` 로 가리킨 규율은 다음
+- **폐기는 관계 토큰으로만**: 새 항목이 `REVERSES`/`SUPERSEDES`/`ABANDONS`/`RETRIES` 로 가리킨 규율은 다음
   판부터 빠진다. 조용히 안 실어서 없애는 경로는 없다. **단 폐기도 사용자 출처가 있는
   항목만 할 수 있다** — `source: []` 인 미승인 제안은 사용자 규율을 못 죽인다(구속력이
   사용자 발화에서 나오므로 해제도 같은 곳에서만 나온다).
@@ -405,13 +410,26 @@ UID. **`source` 없는 상시 규율은 거부된다**(`standing_source_missing`
   승계가 멈춰 재개 지시에서 빠지고, 옛 저장본에는 그대로 남는다. 저장 본문을 손으로 고쳐
   「`… · user → 원칙 X`」 한 줄로 줄이지 않는다 — 그 꼴은 저장 경로가 만들지 않으며, 재개는 필독
   원칙 문서가 실릴 때 그런 옛 한 줄 항목을 싣지 않고 건수 한 줄로만 남긴다.
+- **확인 문서로 확인된 규율은 `standing_exclusions` 로 다음 저장에서 처음 뺀다(R16-H5)** — 저장 세션과
+  다른 세션의 사용자 발화로 원칙에 옮겼거나 버리기로 확인한 규율은 top-level `standing_exclusions` 배열로
+  넘긴다. 각 항목은 `project` · `topic` · `target_body`(`<파일명>.md` 또는 `.handoff/<토픽>/<파일명>.md`) ·
+  `id`(항목 **전체 ID**, `<접두>-S<번호>`) · `utterance`(사용자 발화 원문) · `utterance_at`(발화 시각) ·
+  `document`(확인 문서 경로 — `.json` 또는 `.md` 안의 `handoff-standing-confirmation` JSON 코드블록에 발화 정보와
+  전체 ID 별 `"exclude"` / `"keep"` / `"unconfirmed"` 범위를 적은 문서)를 한 항목에 잇는다. 실제 승계하는 직전
+  본문과 `target_body` 가 같고 확인 문서의 `"exclude"` 범위에 든 항목만 최초 적용 저장본의 상시 규율 본문과
+  이후 승계·재개 지시에서 빠지며, 부적격 요청(누락·불일치·모호·중복·불명 ID)은 제외되지 않고 저장 결과
+  `standing_exclusions.results` 와 경고에 항목별 사유가 남는다. 최초 적용 저장본 frontmatter 의
+  `standing_exclusions` 에 제외 ID 와 확인 근거가 남고, 이전 저장본 바이트는 그대로 보존된다.
+  확인 문서의 각 블록에는 `project` · `topic` · `target_body` · `utterance` · `utterance_at`(예:
+  `2026-01-02T15:04:05+09:00`) · `items`(`{"<전체 ID>": "exclude"}` 꼴)를 모두 적는다. 요청의 `utterance` 와
+  `utterance_at` 은 문서와 같아야 한다. `session_id` 는 선택이며, 양쪽에 적었는데 서로 다르면 제외하지 않는다.
 - 대장 처분과 서로 가리켜야 한다(`standing_ledger_mismatch`) — 결정과 같은 규칙이다.
 - `id` 는 `-S<번호>` 형식이어야 하고 한 payload 안에서 유일해야 한다
   (`standing_id_malformed`·`standing_id_duplicate`). ID 는 승계·폐기가 겨누는 손잡이다.
 - **`sections.standing` 에 산문을 쓰지 마라 — 무시된다.** 이 절은 항상 위 배열에서
   렌더된다(산문으로 출처 검사를 우회하던 경로를 막았다).
-- 강등 저장(`force_schema`)된 규율은 **재개에도 승계에도 안 실린다** — 다음 판에서
-  제대로 재선언해야 한다(`standing_carry_demoted`).
+- 상시 규율 자체의 위반(`standing_*`) 때문에 강등 저장된(`force_schema`) 판의 규율은 **재개에도 승계에도 안 실린다** —
+  다음 판에서 제대로 재선언해야 한다(`standing_carry_demoted`). 다른 사유로 강등된 판의 규율은 그대로 실린다.
 - resume 가 이 절의 원문을 재개 지시에 실어 나간다 — **여기 적힌 것만 세션을 관통한다.**
 - CLI 는 출처마다 인용 원문 앞에 출처 경계 줄(`<!-- handoff:quote <UID> -->`)을 남긴다 —
   `exact_next_step` 의 근거 원문도 같다. 재개는 이 경계로만 같은 발화(UID 와 원문이 둘 다
@@ -446,15 +464,16 @@ UID. **`source` 없는 상시 규율은 거부된다**(`standing_source_missing`
   빼면 요약이 덮어야 할 집합이 정확히 나온다 — 저장본 하나만으로 재구성된다.
   거기 든 것은 `Recent Dialogue` 에 **원문으로 이미 있으므로 요약에서 다시 쓰지 않는다** —
   같은 발화를 두 번 실으면 후반이 이중 가중되고 전반이 두 번 밀린다. 꼬리는 「원문 참조」
-  한 줄로 넘기고 지면은 앞쪽에 쓴다.
+  한 줄로 넘기고 지면은 앞쪽에 쓴다. 단 Codex 저장본의 `Recent Dialogue` 에는 조수 응답이 없으므로, Codex 에서는
+  꼬리에 실린 발화에도 무엇이 답해졌고 무엇을 했는지 `Session Recap` 에 적는다.
   (「고르게 쓰라」는 훈계로는 최신성 편향이 안 막혀서 경계를 기계가 계산하게 바꿨다.)
 
 목표 1줄(`> 목표:`)은 CLI 가 `summary` 를 재삽입한다 — 적지 않는다. `Recent Dialogue`
 (대화 꼬리 30건)도 CLI 가 트랜스크립트에서 직접 넣는다 — 페이로드 입력이 없다.
-저장본의 `Recent Dialogue` 에는 모든 건이 원문 전체로 남는다. 재개 지시를 그릴 때만 조수
-응답은 한 건 150자, 다른 세션이 보낸 메시지는 한 건 1,500자(유니코드 코드포인트)까지 싣고,
-넘으면 그 건 끝에 잘렸다는 사실과 원래 길이가 적힌다 — 사용자 발화는 길이와 관계없이 원문
-그대로 실린다. 다른 세션 메시지는 `사용자` 가 아니라 `다른 세션 — <보낸 세션>`(이름이 없으면
+저장본의 `Recent Dialogue` 에는 모든 건이 원문 전체로 남는다. 재개 지시에는 조수 응답을
+60자까지, 다른 세션 메시지는 첫 줄만 싣는다. 출력이 63,488바이트(62 KiB, Windows stdout CRLF 기준)를 넘으면 오래된 조수부터,
+이어서 다른 세션 메시지부터 생략한다. 사용자 발화·분류할 수 없는 발화·원칙 후보 원문과 문맥은 보존하며,
+필수 내용만으로도 한도를 넘으면 경고한다. 다른 세션 메시지는 `사용자` 가 아니라 `다른 세션 — <보낸 세션>`(이름이 없으면
 `다른 세션`) 라벨로 찍힌다.
 
 `exact_next_step` 의 근거 발화는 `next_step_source: ["U00xx"]` 로 UID 만 넘긴다 —
@@ -496,27 +515,30 @@ CLI 가 지시 원문을 절에 병기한다(지시가 원문으로 있어야 �
   교훈(L3)은 같은 사고를 **두 번 낸 뒤에야** 나왔다. 사고 대장이 있었으면 첫 번째에서 잡혔다.
 - 개수 상한 없음. **0건으로 저장하기 전에 정말 없었는지 다시 본다.**
 
-#### 12. 원칙 후보(`principle_candidates`) — 앞으로 계속 지킬 규칙으로 말한 발화
+#### 12. 원칙 후보(`principle_candidates`) — 판단의 원인에서 나온 행동 원칙
 
-**판별 한 줄: 사용자가 이 일이 끝난 뒤에도 계속 지키라고 한 말인가.** 네가 뜻으로 판단한다 —
-말투로 거르지 않는다. 꾸중·되묻기·짧은 승인도 계속 지킬 규칙을 정했으면 후보다. 이번 일에만
-걸리는 지시와, 사용량·그 주 할 일에 따라 바뀌는 것(벤더 배정·가동 범위·절약·한시 예외)은
-후보가 아니다. 같은 기준이 `utterances` 출력의 `principle_guide` 에도 실려 온다.
+**발화를 고르거나 옮기는 일이 아니다.** 사용자가 그 상황에서 왜 그렇게 판단했는지 원인을 찾아, 같은
+상황에서 어떻게 행동할지를 쓴다. 원인이 같은 발화는 하나로 합치고, 뜻이 이미 원칙에 있으면 문장이
+달라도 올리지 않는다. **없는 것이 보통이다.** 기준 전문은 `utterances` 출력의 `principle_guide` 가
+정본이다 — 저장마다 그것을 읽고 따른다.
 
 ```json
 "principle_candidates": [
-  {"source": ["U0012"], "interpretation": "원칙으로 넣을 문장 하나",
-   "context": "무엇을 두고 한 말인가"}
+  {"source": ["U0012", "U0034"], "interpretation": "어떤 상황이면 어떻게 행동한다",
+   "context": "무엇을 두고 한 말인가", "cause": "사용자가 그 판단을 내린 원인"}
+],
+"principle_filtered": [
+  {"id": "P1", "result": "거른 이유 한 줄"}
 ],
 "principle_closed": [
-  {"id": "P1", "source": ["U0034"], "result": "승인 — 원칙 문서 3절에 넣음"}
+  {"id": "P2", "source": ["U0034"], "result": "승인 — 원칙 문서 3절에 넣음"}
 ]
 ```
 
 - **후보가 없으면 `[]` 를 넘긴다.** 키를 빼면 「판단하지 않은 저장」으로 남고, 대장에 사람 발화가 있으면 경고도 난다.
 - 원문과 바로 앞 조수 말은 CLI 가 전사에서 넣고, 번호(`P1`…)도 CLI 가 매긴다. 옮겨 적지 않는다.
-- `source` 는 사람이 친 발화만 된다. `interpretation`·`context` 가 비면 거부된다
-  (`principle_source_*`·`principle_text_missing`·`principle_context_missing`).
+- `source` 는 사람이 친 발화만 된다. `interpretation`·`context`·`cause` 가 비면 거부된다
+  (`principle_source_*`·`principle_text_missing`·`principle_context_missing`·`principle_cause_missing`).
 - **상시 규율과 다르다.** 규율은 이 토픽에서 바로 효력이 있고, 후보는 사용자가 확인하기 전까지
   효력이 없다. 한 발화가 둘 다일 수 있다. 발화 대장의 처분은 지금처럼 따로 한다 — 후보이기만
   하고 다른 절에 남긴 것이 없는 발화는 `없음` 과 이유(「원칙 후보로 뽑음」)로 적는다.
@@ -524,10 +546,11 @@ CLI 가 지시 원문을 절에 병기한다(지시가 원문으로 있어야 �
   `force_schema: true` 로 저장한다 — 저장은 된다. 못 읽은 파일과 이유가 후보 절과 경고에 남으니 그대로
   보고한다. 그 파일을 다시 읽을 수 있게 되면 다음 저장이 열린 후보를 되살린다.
   그사이 쓴 번호와 겹치는 후보는 되살리면서 새 번호를 받는다.
-- **승계는 CLI 가 한다.** 답을 받지 못한 후보(`open_principle_candidates`)는 다음 저장본에 이어
-  실리니 다시 넘기지 않는다. 사용자가 답한 것만 그 답의 UID 와 함께 `principle_closed` 로 닫는다.
-- 재개는 열린 후보를 블록 5 에 원문·문맥과 함께 싣고, 복명 끝에서 원칙으로 넣을지 사용자에게
-  묻게 한다. **원칙 문서에 쓰는 일은 이 도구가 하지 않는다** — 사용자가 승인한 것만 이어받은
+- **승계는 CLI 가 한다.** 닫지 않은 후보(`open_principle_candidates`)는 다음 저장본에 이어 실리니 다시
+  넘기지 않는다. 닫는 길은 둘이다 — 네가 기준에 안 맞아 거른 것은 이유와 함께 `principle_filtered`,
+  사용자가 답한 것은 그 답의 UID 와 함께 `principle_closed`. 거른 것을 닫지 않으면 다음 저장본에 계속 실린다.
+- 재개는 열린 후보의 번호·사용자 원문 전부·문맥·원인·원칙 문장과 「앞 조수 말」을 볼 저장본 경로를 블록 5에 싣는다. 이어받은 세션은 복명 끝에서 같은 기준으로
+  먼저 거르고, **남은 것이 있을 때만** 원칙으로 넣을지 사용자에게 묻는다. **원칙 문서에 쓰는 일은 이 도구가 하지 않는다** — 사용자가 승인한 것만 이어받은
   세션이 넣는다.
 - 프로젝트에 madi 대장 후보 화면(`.madi/ledger/principle-candidates.md`)이 있으면 재개는 저장본 후보
   뒤에 건수와 경로 한 줄만 싣는다. 재개할 때 그 파일을 열지 않고, 복명에서 항목마다 묻지 않는다. 전문은 사용자와
@@ -572,7 +595,7 @@ CLI는 문구를 새로 쓰지 않고, 저장된 본문에 실제로 있는 원�
   `.handoff/scratchpad-archive/ACTIVE-CONSTRAINTS-<시각>-<세션>.md` 로 그대로 옮겨지고, 새 파일에는
   안내 선언과 선언 줄(`<!-- handoff:<이름> … -->` 한 줄 — 필독 선언·이 표지)만 남는다. 지우지 않는다.
 - 켠 프로젝트에서는 어느 토픽이든 `active_constraint_entries` 를 덧붙이지 않고(경고), §0 생성본
-  (`CLAUDE.md`·`AGENTS.md`)을 맞추지 않으며(수동 `session-rules` 도 `skipped: scratchpad`), 재개 지시에
+  (`CLAUDE.md`·`AGENTS.md`)을 맞추지 않으며, 재개 지시에
   이 파일을 싣지 않는다. 필독 선언은 그대로 읽힌다. 보관 폴더는 `find` 가 훑지 않는다.
 
 관리지침 규칙(`ACTIVE-CONSTRAINTS.md` 의 소유자 절 — `## 0.` 으로 시작하는 §0)에는 소유자가 항목마다
@@ -629,7 +652,7 @@ git_dirty/writer_model — 어댑터가 작성 안 함, CLI 가 실측해 생성
 
 - **List** — `python -m handoff_cli list [--all]`. 스캔 결과가 정본. 사용자 동의 없이 과거
   본문을 수정하지 않는다.
-- **Find** — 프로젝트 로컬 검색. `--global` 은 등록된 작업 루트를 `--global-scope ~/projects
+- **Find** — 프로젝트 로컬 검색. `--global` 은 작업 루트를 `--global-scope ~/projects
   ~/work` 로 CLI 에 넘기면, CLI 가 각 스코프 **하위 트리의 모든 `.handoff/`** 를 read-only
   검색하며 파일 생성·인덱스 갱신·archive 이동을 하지 않는다.
 - **Resume** — **`--directives-only` 로 한 번에 받는다.** 이 한 줄이 재개의 전부다:
@@ -639,7 +662,8 @@ git_dirty/writer_model — 어댑터가 작성 안 함, CLI 가 실측해 생성
   ```
 
   재개 지시 평문이 그대로 나온다. JSON 을 받아 파일로 빼서 나눠 읽지 않는다 — 판정에 쓰는
-  절(`Decisions`·`Open`·`Blockers`·`Verification`)은 블록 2·4 에 원문으로 이미 실려 있다.
+  절 가운데 `Open`·`Blockers`·`Verification` 은 원문으로 실려 있다. 결정은 머리줄과 비권위 해석만 실리고
+  사용자 원문은 저장본 `## Decisions` 에 있다.
   블록 5 가 이름을 댄 외부 문서만 추가로 연다. 프로젝트가 필독을 선언했으면 블록 5 에 필독 구간과
   필독 문서 전문이 재개 때마다 원본에서 읽혀 실려 나온다 — 다시 열지 않고 거기서 끝까지 읽고,
   복명 ⑪ 에 문서마다 요지와 지금 작업에 가장 걸리는 원칙(절 제목과 함께)을 자기 말로 답한다.
@@ -663,6 +687,17 @@ git_dirty/writer_model — 어댑터가 작성 안 함, CLI 가 실측해 생성
   출처 바로 뒤에 `→` 로 다른 문서를 가리키는 한 줄 항목도 싣지 않고 건수 한 줄로 남긴다. 복명 ④ 는
   수만 적는다. 대장 구간만 읽히고 문서가 못 읽혔으면 재개는 지금과 같다.
 
+  **재개 화면에서 덜어내는 자리(R18)** — 저장본 본문은 그대로이고 재개 화면만 줄인다. 덜어낸 자리마다
+  안내 줄이 남는다. ⓐ 원칙 후보는 「앞 조수 말」 줄을 싣지 않는다(저장본 `## Principle Candidates` 의
+  해당 P 번호에 있다). ⓑ 필독 원칙 문서가 실린 재개는 상시 규율의 「해석(비권위)」 줄을 싣지 않는다
+  (사용자 원문 `>` 줄은 그대로, 저장본 `## Standing Directives` 에 해석이 있다). ⓒ 변경 경로는 5개만
+  보이고 나머지는 개수다. ⓓ 필독 문서 주인이 **표지를 단 문서만** 덜어 싣는다 — 표지가 없으면 전문이다.
+  `<!-- handoff:core -->` … `<!-- /handoff:core -->` 는 그 구간만 싣고 구간 밖 `## ` 제목은 「분야 절」
+  한 줄(제목들 + 원문 경로)로 줄인다. `<!-- handoff:open-titles -->` 는 `> ## ` 소제목과 `- [ ] **제목**`
+  만 싣고 열린 줄 개수·원문 경로 한 줄을 붙인다. 표지는 줄 하나로 따로 적는다. 닫는 표지가 없거나 표지가
+  둘 이상·짝 불일치(닫힘이 앞섬 포함)여도 전문과 경고 한 줄이고, 구간이 비거나 열린 줄이 없어도 전문이다. 표지는 문서 주인이 달며 CLI 는
+  문서를 고치지 않는다.
+
   블록 2는 그대로 따르고, 블록 3은 현재 지시로 올리지 않으며, 블록 4는 재확인한다.
   지시문을 요약·생략하지 않는다.
   블록 2 의 규율 항목이 원문 대신 「같은 발화라 거기 한 번만 싣는다」로 다른 자리를
@@ -678,8 +713,9 @@ git_dirty/writer_model — 어댑터가 작성 안 함, CLI 가 실측해 생성
   나머지 후보는 복명 ⑩에 적는다.
   **블록 6의 복명을 끝까지 채우는 것이 재개다 — 칸 수는 그 블록이 말한다. 어느 경우든 복명으로 끝난다. 거기서 멈추고 사용자 지시를 기다린다.** 블록 2의
   `Exact Next Step` 도 실행하지 않는다. 확인하겠다고 테스트를 돌리거나 코드를 뒤지지 않는다.
-  git drift·broken 포인터 같은 어긋남은 블록 4에 실려 나오며, 보이면 **먼저 보고**하고
-  어느 상태에서 이어갈지 확인한다. 본문 전체·`prev` 체인이 필요하면 그때만
+  git drift 는 블록 4에 실려 나오며, 보이면 **먼저 보고**하고
+  어느 상태에서 이어갈지 확인한다. 출력이 비면 토픽이 없거나 `LATEST.md` 포인터가 깨진 것이므로
+  `--directives-only` 없이 다시 불러 `warnings` 를 보고한다. 본문 전체·`prev` 체인이 필요하면 그때만
   `--directives-only` 없이 다시 호출한다.
 - **Archive** — 토픽을 `archived/`로 이동(대상 존재 시 중단), `INDEX.md` 재생성. 다른 프로젝트
   기록·장기 기억 도구·auto-memory 는 자동 삭제하지 않는다.
