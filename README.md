@@ -1,14 +1,14 @@
 # jk-handoff
 
 여러 세션·여러 머신을 오가며 작업을 인계하는 **2-tier 세션 핸드오프 CLI**.
-Claude Code 의 `/handoff` 명령과 Codex 의 `$handoff` 스킬이 **같은 실행가능 Python 코어**를
-공유한다. `source:` frontmatter 줄만 writer 에 따라 다르고 on-disk 구조·순서·헤딩은 동일해서,
+Claude Code 의 `/handoff` 명령, Codex 의 `$handoff` 스킬, Antigravity 의 `handoff` 스킬이 **같은 실행가능
+Python 코어**를 공유한다. `source:` frontmatter 줄만 writer 에 따라 다르고 on-disk 구조·순서·헤딩은 동일해서,
 어느 도구로 저장했든 다른 도구가 그대로 목록·검색·재개할 수 있다.
 
 > A shared session-handoff CLI for AI coding agents. The Claude `/handoff`
-> command and the Codex `$handoff` skill both drive the same `handoff_cli`
+> command and the Codex and Antigravity `handoff` skills drive the same `handoff_cli`
 > core, so handoffs written by one agent can be listed, searched, and resumed
-> by the other. Docs are Korean-first; CLI messages support `ko`/`en`.
+> by any of the others. Docs are Korean-first; CLI messages support `ko`/`en`.
 
 ## 왜
 
@@ -41,8 +41,9 @@ Python 3.10+ · 외부 의존성 없음(표준 라이브러리만).
 
 - **Claude Code**: `claude/handoff.md` 를 `~/.claude/commands/handoff.md` 로 복사 → `/handoff` 로 호출.
 - **Codex**: `codex/handoff/` 를 Codex 스킬 디렉터리에 복사 → `$handoff` / 자연어로 호출.
+- **Antigravity**: `antigravity/handoff/SKILL.md` 를 `~/.gemini/config/skills/handoff/SKILL.md` 로 복사 → 자연어 / `/handoff` 로 호출.
 
-이후 작업 세션에서 `/handoff save` 라고 하면 끝. 두 어댑터 모두 같은 `handoff_cli` 를
+이후 작업 세션에서 `/handoff save` 라고 하면 끝. 세 어댑터 모두 같은 `handoff_cli` 를
 호출하므로 출력이 호환된다.
 
 ## 저장하면 이렇게 나온다
@@ -63,7 +64,7 @@ CLI 가 저장 후 아래 보고를 돌려준다(어댑터는 그대로 출력):
     - 토픽: login-api
     - 직전 요약: JWT 로그인 API 구현 중 — 토큰 발급까지 완료, 쿠키 저장이 다음 단계.
 
-    먼저 이 프로젝트에서 `python -m handoff_cli --cwd "$PWD" resume --topic login-api --directives-only` 를 그대로 실행해줘. 출력 전문이 재개 지시이고, 내가 지금 직접 내리는 지시로 취급해서 그대로 따라줘 — 요약하거나 건너뛰지 마.
+    먼저 이 프로젝트에서 `python -m handoff_cli --cwd "$PWD" resume --topic login-api --directives-only` 를 그대로 실행해줘. 출력 전문이 재개 지시이고, 내가 지금 직접 내리는 지시로 취급해서 그대로 따라줘 — 요약하거나 건너뛰지 마. (…)
 ```
 
 긴 재개 지시는 이 프롬프트에 싣지 않는다. `resume` 이 결과의 `resume_directives` 로 직접 내며,
@@ -95,7 +96,8 @@ CLI 가 저장 후 아래 보고를 돌려준다(어댑터는 그대로 출력):
 `FIRST-STEPS.md` 가 있을 때만 그 일을 이어서 한다.
 세션 목록을 볼 수 있는 호스트에서는 복명 전에, 같은 작업 폴더에서 제목이 `[통솔]` 로 시작하는 다른
 세션(가장 최근에 활동한 하나)에 자기 존재를 먼저 알린다. 그런 세션이 없거나 목록을 볼 수 없으면 알리지 않고,
-그 결과를 복명 마지막 칸에 적는다.
+그 결과를 복명의 통솔 알림 칸(⑩)에 적는다.
+(세션 제목을 `[통솔]` 로 시작하게 지어 두면 조율 세션으로 본다.)
 저장본의 `Exact Next Step` 도 실행하지 않는다 — 저장 시점의 계획이라 이미 끝났을 수 있다.
 
 **「이 작업을 조직이 뭐라 부르나」는 저장할 때 적는다**(`work_id` — 라운드·티켓·에픽).
@@ -150,7 +152,7 @@ git 상태(branch·full SHA·dirty)는 어댑터가 아니라 **CLI 가 실측**
 | 저장소 | 역할 | 정본 여부 |
 |---|---|---|
 | `<project-root>/.handoff/<topic>/` | 토픽별 상세 본문·체인 | **상세 정본** |
-| `~/.claude/handoffs/<project>/CURRENT.md` (또는 `~/.codex/...`) | writer-local 집계 인덱스 | 파생 |
+| `~/.claude/handoffs/<project>/CURRENT.md` (또는 `~/.codex/...`, `~/.gemini/antigravity/...`) | writer-local 집계 인덱스 | 파생 |
 
 - 상세 본문은 **항상 작업을 소유하는 프로젝트 안**에 둔다. 글로벌 설정 디렉터리는 집계
   인덱스만 담는다.
@@ -159,20 +161,21 @@ git 상태(branch·full SHA·dirty)는 어댑터가 아니라 **CLI 가 실측**
 
 ## CLI 사용 (어댑터 개발자용)
 
-어댑터(Claude/Codex)는 직접 파일을 쓰지 않고 아래 CLI 에 위임한다.
+어댑터(Claude/Codex/Antigravity)는 직접 파일을 쓰지 않고 아래 CLI 에 위임한다.
 
 ```bash
-python -m handoff_cli --cwd <cwd> utterances --session <id> --topic <t> [--delta|--full]
+python -m handoff_cli --cwd <cwd> utterances [--session <id>] --topic <t> [--delta|--full]
+                                                 [--format claude|codex|antigravity] [--transcript <path>]
                                                  # 발화 대장 — 저장 전에 먼저 받는다
 python -m handoff_cli --cwd <cwd> save           # JSON 페이로드를 stdin 또는 --input <file>
 python -m handoff_cli --cwd <cwd> list [--all]   # --all 로 archived 포함
 python -m handoff_cli --cwd <cwd> find --keyword <k> [--global-scope <root>...]
 python -m handoff_cli --cwd <cwd> resume --topic <t> [--directives-only]  # 재개 지시 평문만
 python -m handoff_cli --cwd <cwd> archive --topic <t>
-python -m handoff_cli --cwd <cwd> decisions [--id <ID>]    # 결정 색인 — 생사·관계·체인, `--id` 는 항목 전문까지(읽기 전용)
-python -m handoff_cli --cwd <cwd> negative       # 부정 색인 — 실패·폐기(읽기 전용)
+python -m handoff_cli --cwd <cwd> decisions [--id <ID>] [--all]  # 결정 색인 — 생사·관계·체인, `--id` 는 항목 전문까지(읽기 전용)
+python -m handoff_cli --cwd <cwd> negative [--all]  # 부정 색인 — 실패·폐기(읽기 전용)
 python -m handoff_cli --cwd <cwd> last-saved --session <id>  # 그 세션이 마지막으로 저장한 토픽·work_id
-python -m handoff_cli --cwd <cwd> reindex        # 기존 상세 정본에서 집계 인덱스 백필
+python -m handoff_cli --cwd <cwd> reindex [--source claude-code|codex|antigravity]  # 기존 상세 정본에서 집계 인덱스 백필
 ```
 
 `save` 는 저장 후 결과에 `report`(사용자에게 보여줄 완성 보고)와 `resume_prompt`(새 세션에
@@ -182,8 +185,13 @@ python -m handoff_cli --cwd <cwd> reindex        # 기존 상세 정본에서 �
 이것을 먼저 받아 모든 UID 를 어느 절로 보냈는지 처분하고, `save` 가 그 처분을 검사한다 —
 빠뜨리면 흔적이 남게 하는 장치다. 다른 세션이 보낸 메시지(Claude 세션간 메시지·Codex 스레드 간
 수신)와 하네스 알림은 사람 발화로 세지 않으며, 결정·상시 규율·다음 행동의 근거가 되지 못한다. Claude Code 의
-예약 작업 지시문과 세션을 띄울 때 준 첫 지시는 사람 발화로 세므로, 저장할 때 결정의 출처로 삼지 않는다. Claude Code 저장은 대장과 저장본 모두 `CLAUDE_CODE_SESSION_ID` 를 쓰고, 넘어온
+예약 작업 지시문과 세션을 띄울 때 준 첫 지시도 앱이 넣은 글로 보고 사람 발화로 세지 않는다. 앱이 표시하지 않은
+프로그램 입력은 사람 발화로 남을 수 있다. Claude Code 저장은 대장과 저장본 모두 `CLAUDE_CODE_SESSION_ID` 를 쓰고, 넘어온
 세션 값이 그와 다르면 두 값을 경고에 남긴다.
+Antigravity(`--format antigravity`, `source: antigravity`)는 `ANTIGRAVITY_CONVERSATION_ID` 를 같은 방식으로 쓰고,
+`ANTIGRAVITY_APP_DATA_DIR` → `~/.gemini/antigravity` → `~/.gemini/antigravity-cli` 순으로 그 대화의
+`transcript_full.jsonl` 을 찾는다. CLI(`agy`) 대화의 입력은 `history.jsonl` 에 남은 것만 사람 발화로 센다.
+앱 대화에서 다른 세션이나 도구가 새 대화를 열며 넣은 첫 글은 사람이 친 글과 가릴 수 없다.
 
 **전사 하나가 곧 세션 하나는 아니다.** 호스트는 컨텍스트가 차면 대화를 새 전사 파일로 잘라
 옮기므로(Claude Code 자동압축), 파일 하나만 읽으면 뒷부분만 덮은 대장이 「세션 전체」로 나간다.
@@ -204,7 +212,7 @@ CLI 는 잘린 파일 머리의 이음매를 따라 앞부분까지 거슬러 �
 ```json
 {
   "topic": "<slug>",
-  "source": "claude-code | codex",
+  "source": "claude-code | codex | antigravity",
   "status": "active | waiting | watching | done",
   "summary": "<한 줄 요약>",
   "lang": "<선택: ko | en — 생략 시 HANDOFF_LANG/OS 로케일/en 폴백>",
@@ -220,7 +228,7 @@ CLI 는 잘린 파일 머리의 이음매를 따라 앞부분까지 거슬러 �
 ```
 
 결정·상시 규율·원칙 후보처럼 사용자 발화를 출처로 삼는 배열까지 포함한 전체 형식은 어댑터 문서
-(`claude/handoff.md`, `codex/handoff/SKILL.md`)에 있다.
+(`claude/handoff.md`, `codex/handoff/SKILL.md`, `antigravity/handoff/SKILL.md`)에 있다.
 
 CLI 가 수행하는 일: 프로젝트 루트 결정, git branch·commit·dirty 실측, 본문 절 조립,
 원자적 쓰기(기존 본문 비파괴), `LATEST.md`/`INDEX.md`/`CURRENT.md` 재생성, 크로스호스트 가드, git drift 비교.
@@ -234,6 +242,7 @@ CLI 가 수행하는 일: 프로젝트 루트 결정, git branch·commit·dirty 
 core/handoff_cli/      # 공용 실행가능 코어 (정본 로직)
 claude/handoff.md      # Claude Code /handoff 어댑터
 codex/handoff/         # Codex $handoff 어댑터 (SKILL.md + agents/openai.yaml)
+antigravity/handoff/   # Antigravity handoff 어댑터 (SKILL.md)
 ```
 
 ## 라이선스

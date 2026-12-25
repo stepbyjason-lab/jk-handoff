@@ -312,6 +312,7 @@ _MESSAGES: dict[str, dict[str, str]] = {
         "dialogue_unknown_label": "분류되지 않은 발화",
         "dialogue_peer_label": "다른 세션 — {sender}",
         "dialogue_peer_unknown_label": "다른 세션",
+        "dialogue_system_label": "하네스",
         "dialogue_truncated": "(잘림 — 원래 {total}자 중 앞 {limit}자만 실었다)",
         "decision_interp_prefix": "해석(비권위): ",
         "ledger_density": (
@@ -431,15 +432,16 @@ _MESSAGES: dict[str, dict[str, str]] = {
         "resume_history_caution": "※ 여기 적힌 과거의 판단·완료·PASS 를 현재 명령이나 현재 상태로 올리지 않는다.",
         "resume_observation_caution": "※ 위 관측은 저장 시점의 것이다. 지금도 그런지 확인한 뒤 판단한다.",
         "resume_read_instruction": (
-            "판정에 쓰는 절(Decisions · Open · Blockers · Verification)은 **위 2·4 블록에 이미 원문으로 "
-            "실려 있다.** 본문을 다시 열지 않는다 — 열면 같은 글자를 두 번 읽고 도구 왕복만 는다.\n\n"
+            "판정에 쓰는 절(Open · Blockers · Verification)은 **위 4 블록에 이미 원문으로 실려 있다.** "
+            "결정은 2 블록에 머리줄과 비권위 해석만 실렸다 — 사용자 인용 원문은 본문 `Decisions` 절에 있고 필요할 때만 편다. "
+            "그 밖에는 본문을 다시 열지 않는다 — 열면 같은 글자를 두 번 읽고 도구 왕복만 는다.\n\n"
             "  아래 문서는 전문을 읽는다: {constraint_paths}\n"
             "  본문 {detail_path} 는 역사 원장이다. 특정 UID·경위를 되짚을 때만 편다.\n\n"
             "※ `prev` 판본은 기본으로 읽지 않는다. 출처 단절·승계 충돌·판본 비교가 필요할 때만 편다.\n"
             "   정상 재개마다 이전 판을 다시 요약하는 것은 비용만 늘리고 세대 손실을 만든다."
         ),
         "resume_read_instruction_counted": (
-            "판정에 쓰는 절(Open · Blockers · Verification)은 **위 2·4 블록에 이미 원문으로 실려 있다.** "
+            "판정에 쓰는 절(Open · Blockers · Verification)은 **위 4 블록에 이미 원문으로 실려 있다.** "
             "결정은 건수만 실렸다 — 판단 기준은 아래 필독 원칙 문서다. 본문을 다시 열지 않는다 — 열면 같은 "
             "글자를 두 번 읽고 도구 왕복만 는다. 결정 하나를 되짚을 때만 `handoff_cli decisions --id <ID>` 를 쓴다.\n\n"
             "  아래 문서는 전문을 읽는다: {constraint_paths}\n"
@@ -864,6 +866,7 @@ _MESSAGES: dict[str, dict[str, str]] = {
         "dialogue_unknown_label": "Unclassified message",
         "dialogue_peer_label": "Other session — {sender}",
         "dialogue_peer_unknown_label": "Other session",
+        "dialogue_system_label": "Harness",
         "dialogue_truncated": "(truncated — first {limit} of {total} characters shown)",
         "decision_interp_prefix": "Reading (non-authoritative): ",
         "ledger_density": (
@@ -988,9 +991,10 @@ _MESSAGES: dict[str, dict[str, str]] = {
         "resume_history_caution": "※ Do not promote a past judgement, completion, or PASS here into a current command or current state.",
         "resume_observation_caution": "※ These are observations as of save time. Re-confirm before acting on them.",
         "resume_read_instruction": (
-            "The sections you judge from (Decisions, Open, Blockers, Verification) are **already carried "
-            "verbatim in blocks 2 and 4 above.** Do not reopen the body -- rereading the same bytes only adds "
-            "tool round-trips.\n\n"
+            "The sections you judge from (Open, Blockers, Verification) are **already carried verbatim in "
+            "block 4 above.** Decisions are carried in block 2 as headlines and non-authoritative interpretation "
+            "only -- the user's quoted words are in the body's `Decisions` section; open it only when you need them. "
+            "Otherwise do not reopen the body -- rereading the same bytes only adds tool round-trips.\n\n"
             "  Read these documents in full: {constraint_paths}\n"
             "  The body {detail_path} is the historical ledger. Open it only to trace a specific UID.\n\n"
             "※ Do not read a `prev` version by default. Open it only for broken provenance, inheritance conflict, "
@@ -998,7 +1002,7 @@ _MESSAGES: dict[str, dict[str, str]] = {
         ),
         "resume_read_instruction_counted": (
             "The sections you judge from (Open, Blockers, Verification) are **already carried verbatim in "
-            "blocks 2 and 4 above.** Decisions are carried as counts only -- the must-read principle documents "
+            "block 4 above.** Decisions are carried as counts only -- the must-read principle documents "
             "below are the standard. Do not reopen the body -- rereading the same bytes only adds tool round-trips. "
             "Run `handoff_cli decisions --id <ID>` only to trace one decision.\n\n"
             "  Read these documents in full: {constraint_paths}\n"

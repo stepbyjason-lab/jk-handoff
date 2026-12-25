@@ -42,7 +42,7 @@ python .github/smoke.py
 
 - **변경 범위를 좁게 유지한다.** 하나의 PR은 하나의 이슈/기능만 다룬다. 관련 없는 리팩터링이나
   포맷팅 변경을 함께 묶지 않는다.
-- 어댑터(`claude/handoff.md`, `codex/handoff/SKILL.md`)를 수정할 때는 두 어댑터의 문구를
+- 어댑터(`claude/handoff.md`, `codex/handoff/SKILL.md`, `antigravity/handoff/SKILL.md`)를 수정할 때는 세 어댑터의 공용 문구를
   동일하게 유지한다 — 저장 포맷(섹션 헤딩·순서·frontmatter 키)이 writer 와 무관하게 같아야
   하는 계약이며, 유지보수자 쪽 회귀 스위트가 이를 검증한다.
 - **PowerShell 에서 JSON 페이로드를 파이프로 넘기지 않는다.** PS 5.1 파이프는 `$OutputEncoding`

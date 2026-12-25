@@ -446,7 +446,7 @@ def render_decisions(entries: list, quotes: dict, lang: str = "ko",
 #: 대화 꼬리 한 건의 상한(유니코드 코드포인트 수, R14-H1 §4-a 사용자 결정). **사용자 발화는
 #: 자르지 않는다** — 꼬리가 「직전 대화의 육성」이라 방향과 어조가 거기서 온다. 조수 응답과
 #: 다른 세션 메시지는 따로 둔다: 실측 2026-10-24 조수 16건 평균 1,332 B · 최대 3,200 B,
-#: 다른 세션 5건 434~4,454 B(`.handoff/r14h1-measure/`).
+#: 다른 세션 5건 434~4,454 B.
 #:
 #: **상한은 재개 지시를 그릴 때만 적용한다**(`cap_dialogue_block`). 저장본 본문에는 원문을
 #: 그대로 남긴다 — 저장할 때 자르면 그 기록이 영구히 빠진다(2026-11-16 사고).
@@ -468,6 +468,8 @@ def _dialogue_label(row: dict, lang: str) -> str:
         sender = sanitize_line(row.get("sender"))
         return (messages.msg("dialogue_peer_label", lang, sender=sender) if sender
                 else messages.msg("dialogue_peer_unknown_label", lang))
+    if row.get("kind") == "system":
+        return messages.msg("dialogue_system_label", lang)
     return messages.msg("dialogue_user_label", lang)
 
 
@@ -561,8 +563,8 @@ def _peer_body(row: dict) -> str:
     """수집 단계가 붙인 보낸 쪽 접두(`[이름] `)를 뗀다 — 이름은 라벨이 싣는다.
 
     접두는 대장 지문을 위해 수집 단계가 만든 것이다(`transcript._peer_text` ·
-    `_codex_peer_text`). 이름이 없을 때 Claude 판독은 「다른 세션」을 접두로 쓰므로 그것도
-    뗀다. 접두가 없으면(봉투를 못 가른 원본) 그대로 둔다.
+    `_codex_peer_text`). Claude 판독은 이름이 없으면 `from` 주소를(그 값이 `sender` 다), 둘 다
+    없으면 「다른 세션」을 접두로 쓰므로 둘 다 뗀다. 접두가 없으면(봉투를 못 가른 원본) 그대로 둔다.
     """
     text = str(row.get("text", ""))
     for who in (row.get("sender"), "다른 세션"):

@@ -18,7 +18,7 @@ __all__ = ["cmd_save", "cmd_list", "cmd_find", "cmd_resume", "cmd_archive", "cmd
            "cmd_decisions", "cmd_negative", "cmd_utterances"]
 
 
-_VALID_SOURCES = ("claude-code", "codex")
+_VALID_SOURCES = ("claude-code", "codex", "antigravity")
 
 # 재개 화면(「4. 현재 관측」)에 실을 변경 경로 상한. 전체 목록은 JSON `live_changed_paths` 가 가진다.
 _RESUME_PATH_SHOW_LIMIT = 5
@@ -74,6 +74,8 @@ def _default_global_root(source: str = "claude-code") -> str:
     """
     if source == "codex":
         return os.path.expanduser("~/.codex")
+    if source == "antigravity":
+        return os.path.expanduser("~/.gemini/antigravity")
     return os.path.expanduser("~/.claude")
 
 
@@ -638,6 +640,17 @@ def _conflict_report(topic: str, project_name: str, detail_path: str, other: str
 _CLAUDE_SESSION_ENV = "CLAUDE_CODE_SESSION_ID"
 
 
+_ANTIGRAVITY_SESSION_ENV = "ANTIGRAVITY_CONVERSATION_ID"
+
+
+def _transcript_format(payload: dict) -> str:
+    """저장이 읽을 전사 형식. `source` 가 antigravity 면 형식 값과 무관하게 그것이다 —
+    기본값이 `claude` 라 둘이 갈리면 다른 호스트의 전사를 찾는다."""
+    if str(payload.get("source") or "").strip() == "antigravity":
+        return "antigravity"
+    return payload.get("transcript_format", "claude")
+
+
 def _session_axis(passed, fmt="claude", source=None) -> tuple[str | None, str | None]:
     """대장·`writer_session` 이 쓸 세션 값과, 넘어왔지만 **쓰지 않은** 값.
 
@@ -657,16 +670,20 @@ def _session_axis(passed, fmt="claude", source=None) -> tuple[str | None, str | 
     host = ""
     if fmt == "claude" and str(source or "claude-code").strip() != "codex":
         host = (os.environ.get(_CLAUDE_SESSION_ENV) or "").strip()
+    elif fmt == "antigravity":
+        host = (os.environ.get(_ANTIGRAVITY_SESSION_ENV) or "").strip()
     if host:
         return host, (passed if passed and passed != host else None)
     return passed or None, None
 
 
-def _session_warning(used: str, overridden: str, lang: str) -> str:
+def _session_warning(used: str, overridden: str, lang: str, fmt: str = "claude") -> str:
     """S3 — 넘어온 값과 실제로 쓴 값을 **함께** 싣는다. 한쪽만 적으면 어긋남이 안 보인다."""
     return messages.msg("warn_session_overridden", lang,
                         passed=detail.sanitize_line(overridden),
-                        used=detail.sanitize_line(used), env=_CLAUDE_SESSION_ENV)
+                        used=detail.sanitize_line(used),
+                        env=_ANTIGRAVITY_SESSION_ENV if fmt == "antigravity"
+                        else _CLAUDE_SESSION_ENV)
 
 
 def _save_transcripts(payload: dict, cwd: str,
@@ -688,14 +705,15 @@ def _save_transcripts(payload: dict, cwd: str,
     그 사유가 저장 산출의 경고로 나간다 — 호스트가 세션 값을 주면 대장이 없어도
     `writer_session` 이 차므로, 그 값만으로는 대장이 없었다는 것이 안 보인다.
     """
-    fmt = payload.get("transcript_format", "claude")
+    fmt = _transcript_format(payload)
     if session is None:
         session, _ = _session_axis(payload.get("session_id"), fmt, payload.get("source"))
-    if not session:
+    # Antigravity 는 넘겨받은 경로만으로도 읽는다 — 세션 값은 경로를 찾는 데만 쓴다.
+    if not session and not (fmt == "antigravity" and payload.get("transcript")):
         return [], []
     try:
         path = transcript_mod.derive_transcript_path(
-            session, cwd, payload.get("transcript"))
+            session, cwd, payload.get("transcript"), fmt)
     except transcript_mod.TranscriptNotFound as exc:
         return [], [{"reason": "transcript_not_found", "session": session,
                      "tried": list(exc.tried), "logical_parent": "", "trigger": None,
@@ -713,7 +731,7 @@ def _measured_writer_model(chain: list, payload: dict) -> str | None:
     if not chain:
         return None
     return transcript_mod.measure_writer_model(
-        chain[-1], payload.get("transcript_format", "claude"))
+        chain[-1], _transcript_format(payload))
 
 
 def _save_reading(chain: list, payload: dict) -> dict:
@@ -731,7 +749,7 @@ def _save_reading(chain: list, payload: dict) -> dict:
     return transcript_mod.read_session(
         chain,
         transcript_mod.parse_ts(payload.get("covers_from")),
-        fmt=payload.get("transcript_format", "claude"),
+        fmt=_transcript_format(payload),
     )
 
 
@@ -821,9 +839,8 @@ def _check_ledger(manifest: list[dict], ledger: list[dict], sections: dict) -> l
         if section == detail.LEDGER_NONE:
             # **`없음` 은 전부 이유를 적는다. 길이 면제는 없다.**
             #
-            # 처음엔 길이 문턱(20자 → 10자)을 뒀다. **전제가 틀렸다** — 사용자 지적:
-            # *"가장 큰 변곡점이 일어나는 자리가 보통 내가 「멈춰.」 할때거든. 2글자야."*
-            # 짧을수록 덜 중요하다는 가정이 **가장 중요한 부류를 정확히 면제**하고 있었다.
+            # 길이 문턱(20자 → 10자)은 전제가 틀렸다 — 방향이 크게 꺾이는 말이 가장 짧기 쉽다.
+            # 짧을수록 덜 중요하다는 가정은 **가장 중요한 부류를 정확히 면제**한다.
             # `멈춰.`·`아니`·`취소` 가 전부 문턱 아래다.
             #
             # 그래서 문턱을 없앤다. 검사가 하나 줄고 미승인 상수도 사라진다 —
@@ -1864,10 +1881,10 @@ def cmd_save(payload: dict, cwd: str, global_root: str | None = None) -> dict:
 
     # 세션 값은 **한 번 정해** 전사 찾기와 `writer_session` 이 같이 쓴다(R9-H2 S2).
     # 둘이 따로 정하면 대장은 한 세션에서 나오고 저장본은 다른 세션을 적는다.
-    session, overridden = _session_axis(
-        payload.get("session_id"), payload.get("transcript_format", "claude"), source)
+    fmt = _transcript_format(payload)
+    session, overridden = _session_axis(payload.get("session_id"), fmt, source)
     if overridden:
-        warnings.append(_session_warning(session, overridden, lang))
+        warnings.append(_session_warning(session, overridden, lang, fmt))
 
     # **여기서 한 번 구해 아래 소비자 넷이 나눠 쓴다** — 대장 · 저작 모델 ·
     # 손상 줄 계수 · 대화 꼬리. 각자 구하면 체인 탐색이 네 번 돌고, 무엇보다
@@ -2517,10 +2534,10 @@ def cmd_utterances(cwd: str, session_id: str | None, root: str | None = None,
     name = repo.project_name(resolved)
     lang = messages.resolve_lang(None)
     session_id, overridden = _session_axis(session_id, fmt)
-    head_warnings = ([_session_warning(session_id, overridden, lang)]
+    head_warnings = ([_session_warning(session_id, overridden, lang, fmt)]
                      if overridden else [])
     try:
-        path = transcript_mod.derive_transcript_path(session_id, cwd, transcript)
+        path = transcript_mod.derive_transcript_path(session_id, cwd, transcript, fmt)
     except transcript_mod.TranscriptNotFound as exc:
         out = _result("utterances", resolved, name, repo.read_project_id(resolved),
                       head_warnings + [messages.msg("warn_transcript_not_found", lang,

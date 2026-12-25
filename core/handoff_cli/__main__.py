@@ -61,7 +61,7 @@ def main(argv=None) -> int:
     parser.add_argument(
         "--global-root",
         default=None,
-        help="글로벌 루트 (기본: source=codex 이면 ~/.codex, 그 외 ~/.claude)",
+        help="글로벌 루트 (기본: source=codex 이면 ~/.codex, antigravity 면 ~/.gemini/antigravity, 그 외 ~/.claude)",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -115,9 +115,9 @@ def main(argv=None) -> int:
     # 필수가 아니다(R9-H2 S2) — Claude 형식이면 코어가 `CLAUDE_CODE_SESSION_ID` 를 직접
     # 읽고 그 값이 이긴다. 넘긴 값이 다르면 경고에 두 값이 함께 남는다.
     p_utt.add_argument("--session", default=None,
-                       help="저작 세션 id. Claude 형식이면 CLAUDE_CODE_SESSION_ID 가 이 값을 "
-                            "이긴다(다르면 경고)")
-    p_utt.add_argument("--transcript", default=None, help="트랜스크립트 경로(정본). claude 형식만 없으면 유도하고, codex 형식은 반드시 넘긴다")
+                       help="저작 세션 id. Claude 형식이면 CLAUDE_CODE_SESSION_ID, antigravity 형식이면 "
+                            "ANTIGRAVITY_CONVERSATION_ID 가 이 값을 이긴다(다르면 경고)")
+    p_utt.add_argument("--transcript", default=None, help="트랜스크립트 경로(정본). claude·antigravity 형식은 없으면 유도하고, codex 형식은 반드시 넘긴다")
     p_utt.add_argument("--topic", default=None,
                        help="직전 저장본을 찾을 토픽. 같은 세션의 재저장이거나 --delta 면 그 이후만 낸다")
     p_utt.add_argument("--since", default=None, help="ISO8601. --topic 유도보다 우선")
@@ -129,12 +129,12 @@ def main(argv=None) -> int:
     g_scope.add_argument("--full", dest="scope", action="store_const", const="full",
                          help="세션 전체. 직전 저장이 있어도 무시하고 1번부터 다시 센다")
     p_utt.set_defaults(scope="auto")
-    p_utt.add_argument("--format", dest="fmt", choices=("claude", "codex"), default="claude",
+    p_utt.add_argument("--format", dest="fmt", choices=("claude", "codex", "antigravity"), default="claude",
                        help="트랜스크립트 형식. 어댑터가 명시한다(코어가 추측하지 않는다)")
 
     p_reindex = sub.add_parser("reindex")
     p_reindex.add_argument("--root", default=None)
-    p_reindex.add_argument("--source", choices=("claude-code", "codex"), default="claude-code")
+    p_reindex.add_argument("--source", choices=("claude-code", "codex", "antigravity"), default="claude-code")
 
     args = parser.parse_args(argv)
     import os

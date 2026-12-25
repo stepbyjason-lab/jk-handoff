@@ -13,7 +13,9 @@
       그 표시를 달고 온다** — 본문의 구조 태그로 가려 `kind="peer"` 로 담는다.
     - 하네스가 넣는 알림(`[SYSTEM NOTIFICATION`·`<task-notification` 등)은 문자열로 오지만
       사람이 친 것이 아니므로 `kind="system"` 으로 **표시하되 버리지 않는다**(버리면 그 판단이
-      대장에 안 남는다).
+      대장에 안 남는다). Claude 앱이 만든 글(세션을 띄울 때 준 첫 지시·한도 재개 문구·
+      예약 작업 지시문)도 같다(R9-H6).
+    - Claude 전사의 `api-request-blob` 은 앱이 적어 둔 API 요청 사본이다 — 아예 읽지 않는다.
 
 호스트 결합 경계:
     경로는 **호출자가 주는 것이 정본**이고(`--transcript`), 유도는 편의다. 못 찾으면
@@ -73,6 +75,9 @@ _PEER_TAG = "<cross-session-message"
 _PEER_BLOCK = re.compile(r"<cross-session-message\b([^>]*)>(.*?)</cross-session-message>",
                          re.S)
 _PEER_NAME = re.compile(r'from-name="([^"]*)"')
+_PEER_FROM = re.compile(r'(?<![\w-])from="([^"]*)"')
+#: `origin` 이 객체가 아닐 때의 값. `human` 이 아니고 「표시 없음」도 아니다 — 사용자 말로 세지 않는다.
+_ORIGIN_UNREADABLE = "unreadable"
 
 
 def _peer_text(content: str) -> str:
@@ -86,16 +91,23 @@ def _peer_text(content: str) -> str:
     if not block:
         return content
     attrs, body = block.group(1), block.group(2).strip()
-    name = _PEER_NAME.search(attrs)
-    who = (name.group(1).strip() if name else "") or "다른 세션"
+    who = _envelope_sender(attrs) or "다른 세션"
     return f"[{who}] {body}" if body else f"[{who}]"
 
 
+def _envelope_sender(attrs: str) -> str | None:
+    """봉투의 `from-name`, 없으면 `from` 주소."""
+    for pattern in (_PEER_NAME, _PEER_FROM):
+        found = pattern.search(attrs)
+        if found and found.group(1).strip():
+            return found.group(1).strip()
+    return None
+
+
 def _peer_sender(content: str) -> str | None:
-    """보낸 세션 이름. 래퍼나 이름 속성이 없으면 `None` — 이름을 지어내지 않는다."""
+    """보낸 세션 이름 또는 주소. 래퍼나 두 속성이 다 없으면 `None` — 이름을 지어내지 않는다."""
     block = _PEER_BLOCK.search(content)
-    name = _PEER_NAME.search(block.group(1)) if block else None
-    return (name.group(1).strip() or None) if name else None
+    return _envelope_sender(block.group(1)) if block else None
 
 
 def _peer_row(record: dict) -> dict | None:
@@ -104,13 +116,25 @@ def _peer_row(record: dict) -> dict | None:
     `sender` 는 대화 꼬리 라벨이 쓴다(R14-H1 S3). 본문 접두(`[이름] `)를 다시 파싱하지
     않도록 수집하는 자리에서 값으로 낸다.
     """
-    message = record.get("message") or {}
-    if message.get("role") != "user":
-        return None
-    content = message.get("content")
+    attachment = record.get("attachment") or {}
+    if attachment.get("type") == "queued_command":      # 작업 중에 온 것(R9-H6)
+        if _origin_kind(attachment) != "peer" or attachment.get("commandMode") != "prompt":
+            return None
+        content = _user_text(attachment.get("prompt"))
+    else:
+        message = record.get("message") or {}
+        # 사람이 보낸 턴에 든 태그는 인용이다. `peer` 로 돌리면 사용자 말을 잃는다(R9-H6).
+        if message.get("role") != "user" or _origin_kind(record) == "human":
+            return None
+        content = message.get("content")
+        if isinstance(content, list):
+            # 목록형 본문은 호스트가 peer 라고 적은 것만 돌린다. 표시가 없는 목록형 글의 태그는
+            # 옛 전사에서 사람이 인용한 말일 수 있어 `user` 로 남긴다 — 잃는 쪽이 더 나쁘다.
+            content = _user_text(content) if _origin_kind(record) == "peer" else None
     if not isinstance(content, str) or _PEER_TAG not in content:
         return None
-    return {"ts": record.get("timestamp"), "record": record.get("uuid"),
+    return {"ts": record.get("timestamp") or attachment.get("timestamp"),
+            "record": record.get("uuid"),
             "text": _peer_text(content), "kind": "peer", "role": "user",
             "sender": _peer_sender(content)}
 
@@ -145,13 +169,113 @@ def _unwrap_midturn(content) -> tuple[object, bool]:
     return out, unwrapped
 
 
+def _origin_kind(holder: dict) -> str | None:
+    origin = holder.get("origin")
+    if origin is None:
+        return None
+    return origin.get("kind") if isinstance(origin, dict) else _ORIGIN_UNREADABLE
+
+
+_REMINDER = re.compile(r"<system-reminder\b[^>]*>.*?</system-reminder[^>]*>", re.S)
+_SCHEDULED_TASK = re.compile(r"<scheduled-task\b[^>]*>.*?</scheduled-task>", re.S)
+
+
+def _is_only(envelope: re.Pattern, text: str) -> bool:
+    """글 전체가 그 봉투로만 됐는가. 봉투 사이에 다른 글이 한 글자라도 있으면 아니다."""
+    return bool(envelope.search(text)) and not envelope.sub("", text).strip()
+
+
+def _drop_reminder_blocks(content):
+    """앱이 사용자 글 옆에 따로 넣은 알림 블록을 뺀다(R9-H6 S4). 뺄 것이 없으면 받은 값 그대로.
+
+    남겨 두면 이어 붙인 글이 알림으로 시작해 사용자 말까지 `system` 이 된다. 알림과 다른 글이
+    한 블록에 섞였으면 사용자가 붙여 넣은 것일 수 있어 건드리지 않는다. 빼고 나서 글도 그림도
+    없으면 알림뿐인 기록이므로 빼지 않는다.
+    """
+    if not isinstance(content, list):
+        return content
+    kept = [b for b in content if not (
+        isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str)
+        and _is_only(_REMINDER, b["text"]))]
+    if len(kept) == len(content):
+        return content
+    spoken = _user_text(kept).strip() or _textless_text(_without_tool_results(kept))
+    return kept if spoken else content
+
+
+#: 표시 없이도 오는 앱의 고정 문구. **여기에 더하지 않는다** — 표시도 이 셋도 아닌 글은
+#: 사람 말과 가를 근거가 없으므로 `user` 로 남긴다.
+_APP_PHRASES = (
+    "Background (from the session that started this one):",
+    "I hit my usage limit while you were working",
+    "The app was quit while you were working",
+)
+
+
+def _is_app_text(record: dict, origin: str | None, text: str) -> bool:
+    """앱이 만들어 `role: user` 로 넣은 글인가(R9-H6 S6)."""
+    if _is_only(_SCHEDULED_TASK, text):     # 앱은 예약 작업에도 `human` 을 단다
+        return True
+    return origin != "human" and (
+        record.get("hostSaysNotTyped") is True
+        or record.get("turnOrigin") in ("host_synthetic", "auto_continuation")
+        or text.lstrip().startswith(_APP_PHRASES))
+
+
 def _project_slug(cwd: str) -> str:
-    """`D:\\Code\\cc_handoff` -> `D--Code-cc-handoff` (Claude Code 프로젝트 디렉터리 규칙)."""
-    return re.sub(r"[:\\/_]", "-", str(Path(cwd).resolve()))
+    """`X:\\work\\my_app` -> `X--work-my-app` (Claude Code 프로젝트 디렉터리 규칙)."""
+    return _slug_of(str(Path(cwd).resolve()))
+
+
+def _slug_of(path: str) -> str:
+    return re.sub(r"[^a-zA-Z0-9]", "-", path)
+
+
+#: 패키지 앱 안에서 `resolve()` 가 `%APPDATA%`·`%LOCALAPPDATA%` 아래 경로를 바꿔 놓는 꼴(R9-H8).
+_PACKAGED_APPDATA = re.compile(r"\\Packages\\[^\\]+\\LocalCache\\(Roaming|Local)(\\.*|)$", re.I)
+
+
+def _unpackaged_slug(cwd: str) -> str | None:
+    """가상화 경로를 되돌린 폴더 이름. 꼴이 다르면 `None`.
+
+    Claude Code 는 바꾸기 전 경로로 전사 폴더를 만든다. 되돌린 경로는 다시 `resolve()` 하지 않는다.
+    """
+    found = _PACKAGED_APPDATA.search(str(Path(cwd).resolve()))
+    if not found:
+        return None
+    base = os.environ.get("APPDATA" if found.group(1).lower() == "roaming" else "LOCALAPPDATA")
+    return _slug_of(base + found.group(2)) if base else None
+
+
+def _derive_antigravity(session_id: str | None, explicit: str | None) -> Path:
+    """Antigravity 전사. **원문(`transcript_full.jsonl`)만 읽는다** — `transcript.jsonl` 은
+    긴 본문을 잘라 적는다. `chunks/` 의 조각 사본은 읽지 않는다."""
+    tried: list[str] = []
+    if explicit:
+        path = Path(explicit)
+        if path.name == "transcript.jsonl":
+            full = path.with_name("transcript_full.jsonl")
+            if full.is_file():
+                return full
+            raise TranscriptNotFound([str(full)])
+        if path.is_file():
+            return path
+        tried.append(str(path))
+    if session_id:
+        home = Path(os.path.expanduser("~")) / ".gemini"
+        roots = [os.environ.get("ANTIGRAVITY_APP_DATA_DIR", "").strip(),
+                 str(home / "antigravity"), str(home / "antigravity-cli")]
+        for root in dict.fromkeys(str(Path(r)) for r in roots if r):
+            path = (Path(root) / "brain" / session_id / ".system_generated" / "logs"
+                    / "transcript_full.jsonl")
+            if path.is_file():
+                return path
+            tried.append(str(path))
+    raise TranscriptNotFound(tried)
 
 
 def derive_transcript_path(session_id: str | None, cwd: str,
-                           explicit: str | None = None) -> Path:
+                           explicit: str | None = None, fmt: str = "claude") -> Path:
     """**호출자가 준 경로가 정본이다.** 유도는 Claude Code 전용 편의일 뿐이다.
 
     벤더 사정은 어댑터가 안다 — 어댑터가 자기 호스트에서 경로를 구해 넘기고, 코어는 읽기만
@@ -169,6 +293,8 @@ def derive_transcript_path(session_id: str | None, cwd: str,
     세션 값이 없으면 유도하지 않는다 — 없는 값으로 만든 `None.jsonl` 은 시도한 경로가
     아니라 지어낸 경로다. 어느 세션 값을 쓸지는 호출자가 정해 넘긴다(`cli._session_axis`).
     """
+    if fmt == "antigravity":
+        return _derive_antigravity(session_id, explicit)
     tried: list[str] = []
     if explicit:
         path = Path(explicit)
@@ -179,11 +305,14 @@ def derive_transcript_path(session_id: str | None, cwd: str,
     # Claude Code 전용 유도. 호스트 버전이 바뀌어 규칙이 달라지면 여기를 갱신한다
     # (예외 메시지가 시도한 경로를 그대로 보여주므로 무엇이 어긋났는지 바로 보인다).
     if session_id:
-        derived = (Path(os.path.expanduser("~")) / ".claude" / "projects"
-                   / _project_slug(cwd) / f"{session_id}.jsonl")
-        if derived.is_file():
-            return derived
-        tried.append(str(derived))
+        for slug in (_project_slug(cwd), _unpackaged_slug(cwd)):
+            if not slug:
+                continue
+            derived = (Path(os.path.expanduser("~")) / ".claude" / "projects"
+                       / slug / f"{session_id}.jsonl")
+            if derived.is_file():
+                return derived
+            tried.append(str(derived))
     raise TranscriptNotFound(tried)
 
 
@@ -204,18 +333,20 @@ def _claude_rows(handle) -> list[dict]:
     ① `message.role == "user"` + `content` 가 문자열 — 보통의 턴.
     ② `attachment.type == "queued_command"` — **작업 중 미리 쳐 넣은 입력**(큐).
 
-    ②를 안 읽어 실측 6건이 대장에서 빠졌다(검체 `madi/r48f`). 그중
-    *"기획했던 게 무시된 부분이 얼마나 더 있을지… 꼼꼼하게 찾아봐"* 처럼 세션 방향을 크게
-    바꾼 발화가 있었다. 대장의 존재 이유가 「빠뜨리면 흔적이 남는다」인데,
-    **애초에 목록에 없으면 흔적도 안 남는다.**
+    ②를 안 읽으면 작업 중에 넣은 발화가 대장에서 통째로 빠지고, 그중에는 세션 방향을 바꾼 말도
+    있다. 대장의 존재 이유가 「빠뜨리면 흔적이 남는다」인데, **애초에 목록에 없으면 흔적도 안 남는다.**
 
     **`queue-operation` 레코드는 읽지 않는다.** 그건 큐 장부이고 발화의 정본이 아니다 —
     `dequeue` 는 내용을 아예 안 싣고(85건 전부 `content: null`), `remove` 는 「사용자가 취소」가
     아니라 **전달되며 큐에서 빠진 것**이다(실측: `remove` 된 발화가 그 직후 세션 방향을 바꿨다).
     장부로 판정하려다 전달된 발화를 취소로 오인할 뻔했다.
 
-    ②의 필터 둘: `origin.kind == "human"`(도구·훅이 넣은 것 배제) ·
-    `commandMode == "prompt"`(`task-notification` 3건이 여기서 빠진다).
+    ②의 필터 둘: `origin.kind` 가 `human` 이거나 `origin` 이 없는 것(옛 형식의 사람 입력.
+    도구·훅이 넣은 것은 다른 값을 단다) · `commandMode == "prompt"`(`task-notification` 이
+    여기서 빠진다). 그림과 함께 보내면 `prompt` 가 블록 목록으로 온다.
+
+    **`api-request-blob` 은 읽지 않는다**(R9-H6). 같은 말의 API 요청 사본이라 시각도 아이디도
+    없고, 읽으면 앱 알림과 다른 세션 메시지가 사용자 말로 한 번 더 실린다.
     """
     rows: list[dict] = []
     malformed = 0
@@ -229,7 +360,7 @@ def _claude_rows(handle) -> list[dict]:
             # 「모든 UID 를 처분했다」가 100% 로 나온다 — 보증이 거짓이 되는 자리다.
             malformed += 1
             continue
-        if record.get("isSidechain"):
+        if record.get("isSidechain") or record.get("type") == "api-request-blob":
             continue
         # **`isMeta` 보다 먼저 본다.** 다른 세션이 보낸 발화가 그 표시를 달고 오므로
         # 뒤에 두면 판정할 기회가 없다 — 지금까지 전량이 그렇게 빠졌다.
@@ -248,34 +379,45 @@ def _claude_rows(handle) -> list[dict]:
 
         attachment = record.get("attachment") or {}
         if attachment.get("type") == "queued_command":
-            origin = attachment.get("origin") or {}
-            prompt = attachment.get("prompt")
-            if (origin.get("kind") == "human"
-                    and attachment.get("commandMode") == "prompt"
-                    and isinstance(prompt, str)):
-                rows.append({"ts": record.get("timestamp") or attachment.get("timestamp"),
-                             "record": record.get("uuid"), "text": prompt,
-                             "role": "user"})
+            origin = _origin_kind(attachment)
+            if (attachment.get("commandMode") == "prompt"
+                    and (origin == "human" or attachment.get("origin") is None)):
+                content = _drop_reminder_blocks(attachment.get("prompt"))
+                text = _user_text(content)
+                textless = not text.strip()
+                if textless:
+                    text = _textless_text(_without_tool_results(content))
+                if text:        # 보통 턴과 같다 — 글도 그림도 없으면 행도 입력 수도 없다
+                    rows.append({"ts": record.get("timestamp") or attachment.get("timestamp"),
+                                 "record": record.get("uuid"), "text": text,
+                                 "role": "user", "textless": textless,
+                                 "kind": "system" if _is_app_text(record, origin, text) else None})
             continue
 
         message = record.get("message") or {}
         role = message.get("role")
         if role == "user":
-            content, unwrapped = _unwrap_midturn(message.get("content"))
+            wrapped, unwrapped = _unwrap_midturn(message.get("content"))
+            content = _drop_reminder_blocks(wrapped)
             text = _user_text(content)
-            # 이미지만 보낸 말은 안내문을 벗기면 글이 빈다. 행이 사라지지 않게 자리표시로 남긴다(V3).
-            textless = unwrapped and not text.strip()
+            # 이미지만 보낸 말은 안내문이나 앱 알림을 빼면 글이 빈다. 행이 사라지지 않게
+            # 자리표시로 남긴다(V3).
+            textless = (unwrapped or content is not wrapped) and not text.strip()
             if textless:
                 # 그런 블록도 없으면 받은 글 그대로 둔다 — 행이 빠지면 뒤 U-ID 가 모두 밀린다(V4).
-                text = (_textless_text([b for b in content if not (
-                            isinstance(b, dict) and b.get("type") == "tool_result")])
+                text = (_textless_text(_without_tool_results(content))
                         or _user_text(message.get("content")))
             if text:
                 # 레코드 아이디를 함께 낸다 — 압축이 옮겨 적은 복사본은 **같은 레코드**라
                 # 이 값이 같고, 서로 다른 발화는 본문·시각이 같아도 다르다(`_carry_key`).
+                origin = _origin_kind(record)
+                odd = origin == _ORIGIN_UNREADABLE
                 rows.append({"ts": record.get("timestamp"),
                              "record": record.get("uuid"), "text": text,
-                             "role": "user", "textless": textless})
+                             "role": "user", "textless": textless,
+                             # 가를 수 없는 `origin` 은 사용자 말이 아니되 꼬리에는 남긴다(R9-H8).
+                             "odd_origin": odd,
+                             "kind": "system" if odd or _is_app_text(record, origin, text) else None})
         elif role == "assistant":
             # **조수의 말도 같은 판독에서 낸다.** 대장은 사람 발화만 쓰지만 대화 꼬리는
             # 둘 다 쓴다. 따로 읽으면 두 목록을 사후에 이어야 하고, 그 잇기가 이 라운드에서
@@ -317,6 +459,13 @@ def _user_text(content) -> str:
              if isinstance(b, dict) and b.get("type") == "text"
              and isinstance(b.get("text"), str)]
     return "\n".join(parts)
+
+
+def _without_tool_results(content):
+    if not isinstance(content, list):
+        return content
+    return [b for b in content
+            if not (isinstance(b, dict) and b.get("type") == "tool_result")]
 
 
 def _textless_text(content) -> str:
@@ -367,7 +516,22 @@ def _codex_models(handle) -> list[str]:
     return out
 
 
-_MODEL_READERS = {"claude": _claude_models, "codex": _codex_models}
+def _antigravity_models(handle) -> list[str]:
+    """Antigravity: `PLANNER_RESPONSE.model`."""
+    out: list[str] = []
+    for line in handle:
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if (isinstance(record, dict) and record.get("type") == "PLANNER_RESPONSE"
+                and isinstance(record.get("model"), str) and record["model"].strip()):
+            out.append(record["model"])
+    return out
+
+
+_MODEL_READERS = {"claude": _claude_models, "codex": _codex_models,
+                  "antigravity": _antigravity_models}
 
 
 def measure_writer_model(path: Path, fmt: str = "claude") -> str | None:
@@ -387,7 +551,7 @@ def measure_writer_model(path: Path, fmt: str = "claude") -> str | None:
     try:
         with path.open(encoding="utf-8") as handle:
             models = reader(handle)
-    except OSError:
+    except (OSError, UnicodeError):
         return None
     return models[-1] if models else None
 
@@ -578,7 +742,132 @@ def _codex_rows(handle) -> list[dict]:
     return rows, malformed
 
 
-_READERS = {"claude": _claude_rows, "codex": _codex_rows}
+#: Antigravity 가 사용자 글을 싸는 꼴. 뒤에 붙는 것은 앱의 메타데이터다. 사용자가 글에 적은
+#: 같은 태그에서 끊기지 않게 **마지막** 닫는 태그까지 잡는다.
+_AG_REQUEST = re.compile(
+    r"\s*<USER_REQUEST>\n?(.*)\n?</USER_REQUEST>"
+    r"(?=\s*(?:<ADDITIONAL_METADATA>|<USER_SETTINGS_CHANGE>|\Z))", re.S)
+_AG_SYSTEM_MESSAGE = re.compile(
+    r"<SYSTEM_MESSAGE>\n\[Message\] [^\n]*?\bsender=system\b[^\n]*?\bcontent=(.*)\n</SYSTEM_MESSAGE>\s*\Z",
+    re.S)
+_AG_REASON = re.compile(r"<reason-message\b([^>]*)>(.*?)\n</reason-message>", re.S)
+_AG_FROM = re.compile(r'\bfrom="([^"]*)"')
+#: 봉투 밖에 앱이 붙이는 안내 줄의 머리.
+_AG_NOTES = ("From ", "For Reason Network tools")
+#: `agy` 입력 이력과 전사 기록의 시각 차 상한(초). 실측 0.7초.
+_AG_HISTORY_WINDOW = 10
+
+
+def _ag_peer(body: str) -> tuple[str, str | None] | None:
+    """전달된 본문이 다른 세션의 봉투(와 앱 안내)뿐이면 `(대장 본문, 보낸 이름)`.
+
+    **설명문 속에 태그가 섞인 글은 봉투가 아니다** — 남는 줄이 있으면 `None`.
+    """
+    blocks = _AG_REASON.findall(body)
+    rest = _AG_REASON.sub("", body)
+    if not blocks or any(line.strip() and not line.startswith(_AG_NOTES)
+                         for line in rest.splitlines()):
+        return None
+    parts, senders = [], []
+    for attrs, text in blocks:
+        name = _AG_FROM.search(attrs)
+        who = name.group(1).strip() if name else ""
+        senders.append(who)
+        parts.append(f"[{who or '다른 세션'}] {text.strip()}")
+    return "\n".join(parts), senders[0] or None
+
+
+def _ag_history(path: Path) -> list[tuple[str, float, str | None]] | None:
+    """`agy`(CLI) 전사면 사람이 친 입력 이력 `(글, 시각 초, 대화 id)`, 앱 전사면 `None`.
+
+    `agy` 는 다른 도구가 보낸 발주문도 `USER_EXPLICIT` 으로 적는다. 대화형으로 친 글만
+    `history.jsonl` 에 남으므로, 이력이 없거나 못 읽으면 **빈 목록**(아무것도 확인 못 함)이다.
+    """
+    parents = path.resolve().parents
+    if len(parents) < 5 or parents[4].name != "antigravity-cli":
+        return None
+    out = []
+    try:
+        lines = (parents[4] / "history.jsonl").read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError):
+        return out
+    for line in lines:
+        try:
+            item = json.loads(line)
+            out.append((item["display"].strip(), float(item["timestamp"]) / 1000,
+                        item.get("conversationId")))
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue
+    return out
+
+
+def _antigravity_rows(handle) -> list[dict]:
+    """Antigravity 전사. 입력은 `USER_INPUT`, 다른 세션의 말은 `SYSTEM_MESSAGE` 로도 온다.
+
+    하위 작업 알림·훅 주입문·도구 결과·`CHECKPOINT` 는 입력이 아니라 싣지 않는다.
+    """
+    path = Path(handle.name)
+    history = _ag_history(path)
+    conversation = path.resolve().parents[2].name if history is not None else None
+    rows: list[dict] = []
+    malformed = 0
+    for line in handle:
+        if not line.strip():
+            continue
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError:
+            record = None
+        if not isinstance(record, dict):
+            malformed += 1
+            continue
+        kind_ = record.get("type")
+        source = record.get("source")
+        content = record.get("content")
+        content = content if isinstance(content, str) else ""
+        ts = record.get("created_at")
+        row = {"ts": ts if isinstance(ts, str) else None,
+               "record": f"step:{record.get('step_index')}", "role": "user"}
+        if kind_ == "PLANNER_RESPONSE":
+            if content.strip():
+                rows.append({**row, "text": content, "role": "assistant"})
+        elif kind_ == "SYSTEM_MESSAGE":
+            message = _AG_SYSTEM_MESSAGE.search(content)
+            peer = _ag_peer(message.group(1)) if message else None
+            if peer:
+                rows.append({**row, "text": peer[0], "sender": peer[1], "kind": "peer"})
+        elif kind_ == "USER_INPUT":
+            wrapped = _AG_REQUEST.match(content)
+            text = (wrapped.group(1) if wrapped else content).strip()
+            if source != "USER_EXPLICIT":
+                peer = _ag_peer(text) if source == "SYSTEM_SDK" else None
+                if peer:
+                    rows.append({**row, "text": peer[0], "sender": peer[1], "kind": "peer"})
+                elif content.strip():     # 빈 글은 입력이 아니다 — `input_total` 에 세지 않는다
+                    rows.append({**row, "text": content, "kind": "system"})
+                continue
+            media = record.get("media")
+            if not text and media:
+                count = len(media) if isinstance(media, list) else 1
+                rows.append({**row, "text": f"[텍스트 없는 입력 — media {count}건]",
+                             "textless": True})
+                continue
+            if not text:                  # 글도 media 도 없는 입력은 `_claude_rows`·`_codex_rows` 처럼 싣지 않는다
+                continue
+            row["text"] = text
+            if history is not None and not _is_harness_noise(text):
+                moment = parse_ts(row["ts"])
+                if not (moment and any(
+                        shown == text and abs(at - moment.timestamp()) <= _AG_HISTORY_WINDOW
+                        and owner in (None, conversation)
+                        for shown, at, owner in history)):
+                    row["kind"] = "peer"
+            rows.append(row)
+    return rows, malformed
+
+
+_READERS = {"claude": _claude_rows, "codex": _codex_rows,
+            "antigravity": _antigravity_rows}
 
 
 def count_malformed(path: Path, fmt: str = "claude") -> int:
@@ -594,7 +883,7 @@ def count_malformed(path: Path, fmt: str = "claude") -> int:
     try:
         with path.open(encoding="utf-8") as handle:
             return reader(handle)[1]
-    except OSError:
+    except (OSError, UnicodeError):
         return 0
 
 
@@ -834,7 +1123,7 @@ def extract_utterances(path: Path, since=None, fmt: str = "claude") -> list[dict
     셋이고, `record` 는 호스트가 레코드에 단 아이디다(대화 꼬리와 잇는 값). `textless` 는
     텍스트 없이 이미지 같은 것만 온 입력에만 붙는다 — 본문이 원문이 아니라 자리표시다.
 
-    `fmt` 는 **어댑터가 명시한다**(`claude`|`codex`) — 코어가 내용으로 「어느 호스트 것인가」를
+    `fmt` 는 **어댑터가 명시한다**(`claude`|`codex`|`antigravity`) — 코어가 내용으로 「어느 호스트 것인가」를
     추측하지 않는다. 벤더 사정은 어댑터가 알고, 코어에는 번역된 값만 온다.
 
     `since` 를 주면 **그 시각 이후 발화만** 남긴다(한 세션에서 두 번째 이상 저장할 때
@@ -869,7 +1158,7 @@ def read_session(paths, since=None, fmt: str = "claude", tail_limit: int = 30) -
     """
     reader = _READERS.get(fmt)
     if reader is None:
-        raise ValueError(f"알 수 없는 트랜스크립트 형식: {fmt} (claude|codex)")
+        raise ValueError(f"알 수 없는 트랜스크립트 형식: {fmt} (claude|codex|antigravity)")
 
     collected: list[dict] = []
     spoken: list[dict] = []  # 앞 조수 말을 찾는 순서표. 대장·꼬리는 이 목록을 보지 않는다.
@@ -896,6 +1185,8 @@ def read_session(paths, since=None, fmt: str = "claude", tail_limit: int = 30) -
                    "role": raw.get("role") or "user"}
             if raw.get("textless"):
                 row["textless"] = True
+            if raw.get("odd_origin"):
+                row["odd_origin"] = True
             if raw.get("sender"):
                 row["sender"] = raw["sender"]
             if row["kind"] == CONTEXT:
@@ -944,7 +1235,8 @@ def read_session(paths, since=None, fmt: str = "claude", tail_limit: int = 30) -
     # 여기 든 사람 발화는 위에서 받은 `uid` 를 그대로 갖는다.
     # 텍스트 없는 입력의 자리표시는 원문이 아니므로 원문 꼬리에 싣지 않는다.
     tail = [r for r in collected
-            if r.get("kind") != "system" and not r.get("textless")][-tail_limit:]
+            if (r.get("kind") != "system" or r.get("odd_origin"))
+            and not r.get("textless")][-tail_limit:]
     # 사람인지는 신분(`kind`)으로 센다. 인용할 원문이 없는 사람 입력도 사람 발화다 —
     # 권위 집합(`human_utterance_uids`)으로 세면 그것이 빠진다(R5-F1-R6).
     human_total = sum(row.get("kind") == "user" for row in ledger)

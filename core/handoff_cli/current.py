@@ -16,7 +16,7 @@ from . import atomicio, detail, guard, messages, repo, status as status_mod
 __all__ = ["resolve_global_dir", "regenerate_current", "GlobalResult"]
 
 _MAX_RECENT = 5
-_VALID_WRITERS = ("claude-code", "codex")
+_VALID_WRITERS = ("claude-code", "codex", "antigravity")
 _MAX_AGG_LINE = 200  # 보조줄 길이 상한 — 인덱스 역할 유지(본문 통째 복제 금지)
 
 
@@ -201,7 +201,7 @@ def regenerate_current(global_root: str, name: str, project_id: str, root: str,
 
     - `recent_entry`: `## 최근 변경`/`## Recent Changes` 에 prepend 할 1줄(save 경로).
       `None` 이면 추가 안 함(reindex 백필 — 새 변경이 아니므로 멱등 유지).
-    - `add_writers`: 이번 갱신에 합쳐 넣을 writer 들(⊆ {claude-code, codex}).
+    - `add_writers`: 이번 갱신에 합쳐 넣을 writer 들(⊆ {claude-code, codex, antigravity}).
     - `lang`: 이번 갱신에 쓸 장식 텍스트 언어(그룹 헤딩·안내문·보조줄 prefix 등).
     """
     warnings: list[str] = []
@@ -231,7 +231,7 @@ def regenerate_current(global_root: str, name: str, project_id: str, root: str,
     for writer in add_writers:
         if writer in _VALID_WRITERS and writer not in writers:
             writers.append(writer)
-    writers = sorted(set(writers))[:2]
+    writers = sorted(set(writers))
 
     header, body = _build_text(name, project_id, meta, topics, recent, writers, lang)
     # 구조 라인(제목 `# `, 고정 안내문 `> `, 그룹 헤딩 `## `)은 CLI 생성물이라 스캔 제외.
